@@ -22,7 +22,15 @@ from layout.placement import Layout
 
 
 def _AsPath(points: np.ndarray) -> Path:
-    return Path(np.asarray(points, dtype=np.float64).reshape(-1, 2), closed=False)
+    vertices = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+    if len(vertices) > 0:
+        # Matplotlib's Path(..., closed=True) replaces the final vertex code
+        # with CLOSEPOLY (ignoring its coordinates), so the first vertex must
+        # be appended to keep all N edges - including the closing edge that
+        # intersects_path(..., filled=False) otherwise skips.
+        vertices = np.vstack([vertices, vertices[:1]])
+        return Path(vertices, closed=True)
+    return Path(vertices, closed=False)
 
 
 def PolygonsOverlap(a: np.ndarray, b: np.ndarray) -> bool:

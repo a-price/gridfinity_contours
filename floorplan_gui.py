@@ -332,8 +332,10 @@ class FloorplanGui(QMainWindow):
             self.source_label.setText(f"Could not load: {error}")
             return
 
+        next_id = max(self.contours, default=-1) + 1
         for points in loaded.values():
-            self.contours[len(self.contours)] = points
+            self.contours[next_id] = points
+            next_id += 1
         self.sources.extend(paths)
 
         # Anything already found described the old library.

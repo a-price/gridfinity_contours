@@ -53,6 +53,20 @@ class SegmenterStage(Stage):
         self.click_recorder: ClickRecorder | None = None
         self.mask: np.ndarray | None = None
         self._on_change: Callable[[], None] | None = None
+        # Raw hypotheses from the last Segment() call, keyed by the image
+        # object and prompt coordinates/labels so switching hypothesis index
+        # selects from the already-computed masks without re-running SAM2.
+        # Keying on image identity assumes callers replace rather than mutate
+        # `image` in place (true for SVGGui, which also re-attaches on
+        # every load).
+        self._cached_image = None
+        self._cached_prompt: tuple[tuple[tuple[int, int], ...], tuple[int, ...]] | None = None
+        self._cached_masks: np.ndarray | None = None
+
+    def _ClearCache(self) -> None:
+        self._cached_image = None
+        self._cached_prompt = None
+        self._cached_masks = None
 
     def AttachToImageWidget(
         self,
@@ -63,6 +77,7 @@ class SegmenterStage(Stage):
         """Start tracking clicks on `image_widget` as segmentation points."""
         self.click_recorder = ClickRecorder(image_widget, image_shape, self.click_recorder_parameters)
         self._on_change = on_change
+        self._ClearCache()
 
     def OnClick(self, ev: QMouseEvent | None) -> None:
         if self.click_recorder is None:
@@ -74,11 +89,21 @@ class SegmenterStage(Stage):
     def Run(self, image) -> None:
         if self.click_recorder is None or not self.click_recorder.image_points:
             self.mask = None
+            self._ClearCache()
             return
 
-        input_points = [[self.click_recorder.image_points]]
-        input_labels = [[self.click_recorder.image_labels]]
-        masks = self.segmenter.Segment(image, input_points, input_labels)
+        prompt = (
+            tuple((point[0], point[1]) for point in self.click_recorder.image_points),
+            tuple(self.click_recorder.image_labels),
+        )
+        if self._cached_masks is None or self._cached_image is not image or self._cached_prompt != prompt:
+            input_points = [[self.click_recorder.image_points]]
+            input_labels = [[self.click_recorder.image_labels]]
+            self._cached_masks = self.segmenter.Segment(image, input_points, input_labels)
+            self._cached_image = image
+            self._cached_prompt = prompt
+
+        masks = self._cached_masks
         hypothesis_index = min(self.segmenter.parameters.mask_hypothesis_index, masks.shape[1] - 1)
         mask = masks[0, hypothesis_index].astype(bool)
 

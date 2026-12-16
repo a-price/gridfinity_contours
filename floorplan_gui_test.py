@@ -177,7 +177,16 @@ def test_loading_two_files_keeps_both(gui, tmp_path):
     gui.load_contours([first])
     gui.load_contours([second])
 
-    assert len(gui.contours) == 2
+    assert set(gui.contours) == {0, 1}
+
+    # A resumed session can carry non-contiguous part ids (e.g. {1, 2}); adding
+    # a new contour must continue past max(id) rather than colliding with len().
+    existing = gui.contours[1]
+    gui.contours = {1: gui.contours[0], 2: existing}
+    gui.load_contours([_dump(tmp_path, "extra.json", {0: _rectangle(12.0, 8.0)})])
+
+    assert set(gui.contours) == {1, 2, 3}
+    assert gui.contours[2] is existing
 
 
 def test_an_unreadable_contour_file_is_reported_not_raised(gui, tmp_path):
