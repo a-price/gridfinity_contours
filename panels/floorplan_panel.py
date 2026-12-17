@@ -160,7 +160,7 @@ class FloorplanPanel:
                 start=resume,
                 pinned=self.pinned,
             )
-            if resume is not None and self.plan.grouping is not None:
+            if resume is not None and not self.plan.cancelled and self.plan.grouping is not None:
                 self.changes = Changes(resume, self.plan.grouping)
         except ValueError as error:
             self.error = str(error)
@@ -335,8 +335,6 @@ class FloorplanPanel:
             parts=self._parts,
             layouts=layouts,
             assignment=session.assignment,
-            grouping=session.grouping,
-            footprints={index: layout.grid for index, layout in layouts.items()},
             pinned=session.pinned,
         )
         # A session saved from a stopped search carries bins and no

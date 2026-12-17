@@ -89,6 +89,12 @@ def _RequirePad(part_id: int, part: Part, params: LayoutParameters) -> None:
         )
 
 
+def _PenaltyEnergy(distance: np.ndarray, clearance: float) -> float:
+    """Total quadratic penalty for samples closer than `clearance`."""
+    violation = np.maximum(0.0, clearance - distance)
+    return float((violation**2).sum())
+
+
 def _PenaltyAndScale(distance: np.ndarray, clearance: float) -> tuple[np.ndarray, np.ndarray]:
     """The quadratic penalty for samples closer than `clearance`, and the
     factor by which each sample's direction is scaled to give the force.
@@ -238,7 +244,7 @@ def PlacementEnergy(
     _RequirePad(part_id, parts[part_id], params)
 
     samples = placements[part_id].SamplesToWorld(parts[part_id])
-    energy, _ = _WallTerm(samples, container, params)
+    energy = _PenaltyEnergy(container.SampleDepth(samples), params.c_wall)
 
     for other_id, other in placements.items():
         if other_id == part_id:
@@ -248,7 +254,8 @@ def PlacementEnergy(
             (samples, parts[other_id], other),
             (other.SamplesToWorld(parts[other_id]), parts[part_id], placements[part_id]),
         ):
-            energy += _DirectedPairTerm(source_samples, target_part, target, params)[0]
+            local = target.ToLocal(target_part, source_samples)
+            energy += _PenaltyEnergy(target_part.SampleSdf(local), params.c_pair_enforced)
     return energy
 
 

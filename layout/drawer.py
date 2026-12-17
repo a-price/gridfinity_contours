@@ -333,14 +333,18 @@ def _Orientations(n: int, m: int) -> list[tuple[int, int, bool]]:
     return [(n, m, False)] if n == m else [(n, m, False), (m, n, True)]
 
 
-def _Positions(context: _Context, index: int, state: tuple[int, ...]) -> Iterator[tuple[int, int, int, bool]]:
-    """Every stable, non-overlapping spot the next bin could take, as
-    `(drawer index, x, y, turned)`.
+def _Positions(
+    footprint: tuple[int, int],
+    drawers: Sequence[Drawer],
+    state: tuple[int, ...],
+) -> Iterator[tuple[int, int, int, bool]]:
+    """Every stable, non-overlapping spot a bin of `footprint` could take,
+    as `(drawer index, x, y, turned)`.
     """
-    _, n, m = context.footprints[index]
+    n, m = footprint
 
     seen: set[tuple[int, int, int]] = set()
-    for drawer_index, drawer in enumerate(context.drawers):
+    for drawer_index, drawer in enumerate(drawers):
         # Two drawers of the same size holding the same thing are the same
         # drawer as far as this search is concerned, and trying both would
         # rediscover every answer once per interchangeable drawer.
@@ -380,7 +384,7 @@ def _Search(context: _Context, index: int, state: tuple[int, ...]) -> list[Slot]
     bin_id, n, m = context.footprints[index]
     best: list[Slot] = []
 
-    for drawer_index, x, y, turned in _Positions(context, index, state):
+    for drawer_index, x, y, turned in _Positions((n, m), context.drawers, state):
         slot = Slot(bin_id, drawer_index, (x, y), turned)
         width, height = slot.Footprint((n, m))
         drawer = context.drawers[drawer_index]
@@ -413,6 +417,27 @@ def _Search(context: _Context, index: int, state: tuple[int, ...]) -> list[Slot]
 
     context.memo[key] = best
     return best
+
+
+def _PrepareFootprints(
+    footprints: dict[int, tuple[int, int]],
+    drawers: Sequence[Drawer],
+) -> list[tuple[int, int, int]]:
+    """Validate assignment inputs and order bins largest-first.
+
+    Largest first, since the big bins are the constrained ones - shared by
+    `Assign` and `FirstFit` so both validate identically and visit bins in
+    the same order.
+    """
+    if not footprints:
+        raise ValueError("nothing to assign")
+    if not drawers:
+        raise ValueError("no drawers to assign into")
+    for bin_id, (n, m) in sorted(footprints.items()):
+        if n < 1 or m < 1:
+            raise ValueError(f"bin {bin_id} has a {n}x{m} footprint; grid sizes are whole cells")
+
+    return sorted(((bin_id, n, m) for bin_id, (n, m) in footprints.items()), key=lambda f: (-f[1] * f[2], f[0]))
 
 
 def _Impossible(footprints: dict[int, tuple[int, int]], drawers: Sequence[Drawer]) -> tuple[list[int], str] | None:
@@ -461,21 +486,13 @@ def Assign(
     reports: a set of bins turned away by `_Impossible` was never searched,
     so there is nothing to watch.
     """
-    if not footprints:
-        raise ValueError("nothing to assign")
-    if not drawers:
-        raise ValueError("no drawers to assign into")
-    for bin_id, (n, m) in sorted(footprints.items()):
-        if n < 1 or m < 1:
-            raise ValueError(f"bin {bin_id} has a {n}x{m} footprint; grid sizes are whole cells")
+    ordered = _PrepareFootprints(footprints, drawers)
 
     impossible = _Impossible(footprints, drawers)
     if impossible is not None:
         unplaced, detail = impossible
         return AssignmentResult(INFEASIBLE, {}, unplaced, detail)
 
-    # Largest first, since the big bins are the constrained ones.
-    ordered = sorted(((bin_id, n, m) for bin_id, (n, m) in footprints.items()), key=lambda f: (-f[1] * f[2], f[0]))
     context = _Context(ordered, drawers, budget, observer=observer)
 
     try:
@@ -525,26 +542,12 @@ def FirstFit(footprints: dict[int, tuple[int, int]], drawers: Sequence[Drawer]) 
     them only because the search found somewhere better, never because a
     different function drew it.
     """
-    if not footprints:
-        raise ValueError("nothing to assign")
-    if not drawers:
-        raise ValueError("no drawers to assign into")
-    for bin_id, (n, m) in sorted(footprints.items()):
-        if n < 1 or m < 1:
-            raise ValueError(f"bin {bin_id} has a {n}x{m} footprint; grid sizes are whole cells")
-
-    # Largest first, as in `Assign`: the big bins are the constrained ones,
-    # and a greedy pass that left them to last would strand them far more
-    # often than it needs to.
-    ordered = sorted(((bin_id, n, m) for bin_id, (n, m) in footprints.items()), key=lambda f: (-f[1] * f[2], f[0]))
-    # A budget of zero is honest rather than a placeholder: nothing here
-    # recurses, so there are no search nodes to spend.
-    context = _Context(ordered, drawers, budget=0)
+    ordered = _PrepareFootprints(footprints, drawers)
 
     state = [0] * len(drawers)
     placed: dict[int, Slot] = {}
-    for index, (bin_id, n, m) in enumerate(ordered):
-        spot = next(_Positions(context, index, tuple(state)), None)
+    for bin_id, n, m in ordered:
+        spot = next(_Positions((n, m), drawers, tuple(state)), None)
         if spot is None:
             continue
 

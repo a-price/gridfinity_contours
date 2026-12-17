@@ -563,7 +563,7 @@ layout/solid.py                the printable bin, as OpenSCAD
 layout/render.py               the same drawing, rasterized for a screen
 layout/field.py                a part's distance field, false-colored
 layout/plan.py                 the whole stack: parts to bins to drawers
-layout/session.py              saving a floorplan and resuming it
+layout/session.py              saving floorplans and drawer lists, and resuming
 layout/verify.py               independent checks, no code shared with above
 layout/*_test.py               one test module per source module
 demos/render_demo.py           one committed still per drawing path
@@ -637,15 +637,16 @@ the question is not "where does everything go" but *"where does this go,
 and what do I have to reprint"* — which is what
 [session.py](../layout/session.py) makes askable.
 
-`BuildPlan` takes an optional `start` grouping. Given one, it opens a bin
-for any part the grouping does not account for and hands the whole thing
-to `Improve` rather than to `Group`. **The stability that buys is a
-property of `Improve`, not of anything in `plan`**: the local search only
-ever accepts a move that lowers the total cell count, and a bin no
-accepted move touched is carried through as the very same `Layout` — same
-grid, same placements, to the millimetre. Measured on a four-object
-library, adding a fifth left one bin untouched and changed one. Starting
-over would have found an equally good answer sharing nothing with the
+`BuildPlan` takes an optional `start` grouping. Given one, it hands it to
+`grouping.Resume` rather than to `Group`, which opens a bin for any part
+the grouping does not account for and runs local search over the whole
+thing through one shared oracle. **The stability that buys is a property
+of `Improve`, not of anything in `plan`**: the local search only ever
+accepts a move that lowers the total cell count, and a bin no accepted
+move touched is carried through as the very same `Layout` — same grid,
+same placements, to the millimetre. Measured on a four-object library,
+adding a fifth left one bin untouched and changed one. Starting over
+would have found an equally good answer sharing nothing with the
 bins already on the shelf.
 
 Three things follow for the file format. It stores the **contours

@@ -48,7 +48,7 @@ def SaveContours(path: str, contours: dict[int, np.ndarray]) -> None:
         f.write("\n")
 
 
-def _ParseContour(contour_id: str, points: Any) -> tuple[int, np.ndarray]:
+def ParseContour(contour_id: str, points: Any) -> tuple[int, np.ndarray]:
     """One id/points entry, validated into the shape the packer expects.
 
     Everything downstream assumes an (N, 2) array of finite millimeters and
@@ -58,7 +58,7 @@ def _ParseContour(contour_id: str, points: Any) -> tuple[int, np.ndarray]:
     try:
         key = int(contour_id)
     except ValueError:
-        raise ValueError(f"contour key '{contour_id}' is not an integer id")
+        raise ValueError(f"contour key '{contour_id}' is not an integer id") from None
 
     array = np.asarray(points, dtype=np.float64)
     if array.ndim != 2 or array.shape[1] != 2:
@@ -68,6 +68,13 @@ def _ParseContour(contour_id: str, points: Any) -> tuple[int, np.ndarray]:
     if not np.isfinite(array).all():
         raise ValueError(f"contour {key} contains a non-finite coordinate")
     return key, array
+
+
+def ParseContours(raw: Any, source: str = "input") -> dict[int, np.ndarray]:
+    """Validate a JSON `"contours"` mapping into `{part_id: (N, 2) float64}`."""
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(f"{source} contains no contours")
+    return dict(ParseContour(contour_id, points) for contour_id, points in raw.items())
 
 
 def LoadContours(path: str) -> dict[int, np.ndarray]:
@@ -88,8 +95,4 @@ def LoadContours(path: str) -> dict[int, np.ndarray]:
     if units != UNITS:
         raise ValueError(f"{path} is in '{units}', expected '{UNITS}'")
 
-    raw = payload.get("contours")
-    if not isinstance(raw, dict) or not raw:
-        raise ValueError(f"{path} contains no contours")
-
-    return dict(_ParseContour(contour_id, points) for contour_id, points in raw.items())
+    return ParseContours(payload.get("contours"), source=path)

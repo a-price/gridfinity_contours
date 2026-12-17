@@ -18,8 +18,11 @@ from layout.loading import BuildParts
 from layout.placement import Layout, Placement
 from layout.plan import BuildPlan, StoragePlan
 from layout.session import (
+    DRAWER_FORMAT_VERSION,
     Changes,
     LoadSession,
+    ReadDrawers,
+    SaveDrawers,
     SaveSession,
     Verify,
 )
@@ -379,3 +382,96 @@ def test_the_rotation_mode_travels_with_a_session(tmp_path):
     path, _, _, _ = _planned(tmp_path, params=_quick(max_grid=3, rotation=FREE_ROTATION))
 
     assert LoadSession(path).parameters.rotation == FREE_ROTATION
+
+
+# ------------------------------------------------------------ drawer files
+
+
+def test_a_drawer_list_round_trips(tmp_path):
+    path = str(tmp_path / "drawers.json")
+    drawers = [Drawer(11, 9), Drawer(4, 3)]
+
+    SaveDrawers(path, drawers)
+
+    assert ReadDrawers(path) == drawers
+
+
+def test_a_drawer_file_records_cells_not_millimetres(tmp_path):
+    """The mm-to-cells conversion is one-way and lossy, so millimetres in
+    the file would record a number the system never uses again - and two
+    drawers that behave identically would be stored differently.
+    """
+    path = str(tmp_path / "drawers.json")
+    SaveDrawers(path, [Drawer(11, 9)])
+
+    payload = json.loads((tmp_path / "drawers.json").read_text())
+
+    assert payload["units"] == "cells"
+    assert payload["version"] == DRAWER_FORMAT_VERSION
+    assert payload["drawers"] == [{"width": 11, "height": 9}]
+
+
+def test_saving_no_drawers_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="no drawers"):
+        SaveDrawers(str(tmp_path / "drawers.json"), [])
+
+
+def test_a_file_from_a_future_format_is_refused(tmp_path):
+    path = tmp_path / "drawers.json"
+    path.write_text(json.dumps({"version": 99, "units": "cells", "drawers": [{"width": 2, "height": 2}]}))
+
+    with pytest.raises(ValueError, match="format version"):
+        ReadDrawers(str(path))
+
+
+def test_a_file_in_the_wrong_units_is_refused(tmp_path):
+    """The whole risk with a drawer file is reading one kind of number as
+    another: 500x400 is a fine drawer in mm and an absurd one in cells.
+    """
+    path = tmp_path / "drawers.json"
+    path.write_text(json.dumps({"version": DRAWER_FORMAT_VERSION, "units": "mm", "drawers": [{"width": 500}]}))
+
+    with pytest.raises(ValueError, match="expected 'cells'"):
+        ReadDrawers(str(path))
+
+
+_BAD_DRAWER_ENTRIES = [
+    {"width": 2.5, "height": 2},
+    {"width": True, "height": 2},
+    {"width": 2},
+    {"width": 0, "height": 2},
+    [2, 2],
+]
+
+
+@pytest.mark.parametrize("entry", _BAD_DRAWER_ENTRIES)
+def test_a_drawer_that_is_not_whole_cells_is_refused(tmp_path, entry):
+    """Everything above this shifts bitmasks by these integers, so a bad
+    one has to be caught here rather than surfacing as an empty search.
+    """
+    path = tmp_path / "drawers.json"
+    path.write_text(json.dumps({"version": DRAWER_FORMAT_VERSION, "units": "cells", "drawers": [entry]}))
+
+    with pytest.raises(ValueError, match="drawer 0"):
+        ReadDrawers(str(path))
+
+
+def test_a_session_with_a_malformed_drawer_is_refused(tmp_path):
+    """Session files reuse the exact same strict drawer validation."""
+    session_path, _, _, _ = _planned(tmp_path)
+    base = json.loads((tmp_path / "session.json").read_text())
+    assert session_path == str(tmp_path / "session.json")
+
+    broken = tmp_path / "bad_drawer_session.json"
+    for entry in _BAD_DRAWER_ENTRIES:
+        broken.write_text(json.dumps({**base, "drawers": [entry]}))
+        with pytest.raises(ValueError, match="drawer 0"):
+            LoadSession(str(broken))
+
+
+def test_an_empty_drawer_list_is_refused(tmp_path):
+    path = tmp_path / "drawers.json"
+    path.write_text(json.dumps({"version": DRAWER_FORMAT_VERSION, "units": "cells", "drawers": []}))
+
+    with pytest.raises(ValueError, match="no drawers"):
+        ReadDrawers(str(path))

@@ -9,7 +9,7 @@ they are separated. See docs/layout.md for why distance fields rather
 than no-fit polygons or convex decomposition.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -181,13 +181,15 @@ class Part:
     pocket_simplify: float  # mm the traced outline was simplified to
 
     area: float  # mm^2 of the pocket
+    # Cached pocket bounding-box extent (width, height) in mm - what a bin
+    # has to find room for. Computed once rather than calling max/min on
+    # every transform inside the energy and descent loops.
+    size: np.ndarray = field(init=False)
 
-    @property
-    def size(self) -> np.ndarray:
-        """The pocket's bounding box extent (width, height) in mm - which
-        is what a bin has to find room for.
-        """
-        return self.pocket_contour.max(axis=0) - self.pocket_contour.min(axis=0)
+    def __post_init__(self) -> None:
+        size = self.pocket_contour.max(axis=0) - self.pocket_contour.min(axis=0)
+        size.flags.writeable = False
+        object.__setattr__(self, "size", size)
 
     def DilatedArea(self, radius: float) -> float:
         """Area in mm^2 of everything within `radius` of the part, itself
@@ -231,11 +233,11 @@ class Part:
         x1 = np.minimum(x0 + 1, self.sdf.shape[1] - 1)
         y1 = np.minimum(y0 + 1, self.sdf.shape[0] - 1)
 
-        field = self.sdf
-        f00 = field[y0, x0].astype(np.float64)
-        f10 = field[y0, x1].astype(np.float64)
-        f01 = field[y1, x0].astype(np.float64)
-        f11 = field[y1, x1].astype(np.float64)
+        sdf = self.sdf
+        f00 = sdf[y0, x0].astype(np.float64)
+        f10 = sdf[y0, x1].astype(np.float64)
+        f01 = sdf[y1, x0].astype(np.float64)
+        f11 = sdf[y1, x1].astype(np.float64)
         return covered, f00, f10, f01, f11, x - x0, y - y0
 
     def SampleSdf(self, points: np.ndarray) -> np.ndarray:

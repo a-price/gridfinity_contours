@@ -281,6 +281,8 @@ class Placement:
         in the right place.
         """
         turned = RotatePoints(points, self.orientation, part.size) + self.position
+        if self.angle == 0.0:
+            return turned
         return SpinPoints(turned, self.angle, self.Pivot(part))
 
     def ToWorld(self, part: Part) -> np.ndarray:
@@ -304,8 +306,9 @@ class Placement:
         query against its distance field. The inverse of ToWorld.
         """
         points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
-        unspun = SpinPoints(points, -self.angle, self.Pivot(part))
-        centered = unspun - self.position
+        if self.angle != 0.0:
+            points = SpinPoints(points, -self.angle, self.Pivot(part))
+        centered = points - self.position
         return RotatePoints(centered, -self.orientation, RotatedSize(part.size, self.orientation))
 
     def ToBin(self, part: Part, vectors: np.ndarray) -> np.ndarray:

@@ -48,7 +48,7 @@ from qt_utils.widgets import CreateGroupBox, FixQtOpenCvPluginPath
 from layout.container import BASE_GAP_MM, GRID_PITCH_MM
 from layout.drawer import ParseDrawer
 from layout.loading import ReadContours
-from layout.plan import ReadDrawers, SaveDrawers
+from layout.session import ReadDrawers, SaveDrawers
 from panels.floorplan_panel import EXPORT_EXTENSIONS, FloorplanPanel
 
 FixQtOpenCvPluginPath()

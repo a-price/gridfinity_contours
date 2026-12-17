@@ -21,6 +21,7 @@ from layout.grouping import (
     Grouping,
     Improve,
     OnePerBin,
+    Resume,
     Step,
     _Improve,
     _OnePerBin,
@@ -177,9 +178,9 @@ def test_the_bound_never_exceeds_what_packing_actually_costs():
     oracle = _Oracle(parts, params)
 
     for ids in (frozenset({0}), frozenset({1}), frozenset({2}), frozenset({0, 1}), frozenset({1, 2})):
-        bound, actual = oracle.LowerBoundCells(ids), oracle.Cells(ids)
-        assert bound is not None and actual is not None
-        assert bound <= actual, f"bound {bound} exceeds the {actual} cells {sorted(ids)} really needs"
+        bound, layout = oracle.LowerBoundCells(ids), oracle.Smallest(ids)
+        assert bound is not None and layout is not None
+        assert bound <= layout.cells, f"bound {bound} exceeds the {layout.cells} cells {sorted(ids)} really needs"
 
 
 def test_an_empty_bin_costs_nothing():
@@ -189,7 +190,6 @@ def test_an_empty_bin_costs_nothing():
     params = _quick()
     oracle = _Oracle(_twins(params), params)
 
-    assert oracle.Cells(frozenset()) == 0
     assert oracle.LowerBoundCells(frozenset()) == 0
 
 
@@ -421,3 +421,35 @@ def test_an_accepted_step_never_costs_more_than_the_one_before_it():
     improving = [step.cells for step in _watched(parts, params) if step.accepted and step.phase == IMPROVING]
 
     assert improving == sorted(improving, reverse=True)
+
+
+# -------------------------------------------------------------------- resume
+
+
+def test_resume_opens_missing_parts_with_shared_oracle():
+    params = _quick()
+    parts = _rider(params)
+    initial = Group({0: parts[0]}, params)
+    started: list[Grouping] = []
+
+    resumed = Resume(parts, initial, params, on_start=started.append)
+
+    assert len(started) == 1
+    assert started[0].PartIds() == frozenset(parts)
+    assert resumed.PartIds() == frozenset(parts)
+    assert resumed.cells <= started[0].cells
+
+    # When start already covers every part, untouched bins come back as the
+    # same Layout objects and on_start still fires.
+    complete_starts: list[Grouping] = []
+    kept = Resume(parts, resumed, params, on_start=complete_starts.append)
+    assert len(complete_starts) == 1
+    assert all(after is before for after, before in zip(kept.bins, resumed.bins))
+
+    # Unknown parts in `start` and unfittable missing parts are both refused.
+    with pytest.raises(ValueError, match=r"parts \[1\]"):
+        Resume({0: parts[0]}, resumed, params)
+
+    tiny = _quick(admissible_grids=AdmissibleFootprints([Drawer(1, 1)], max_grid=6))
+    with pytest.raises(ValueError, match="does not fit"):
+        Resume(parts, Group({1: parts[1]}, tiny), tiny)

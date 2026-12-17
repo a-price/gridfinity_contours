@@ -7,21 +7,16 @@ I get if I stopped now" has to be a real answer at every moment rather
 than something only the end produces.
 """
 
-import json
-
 import pytest
 
 from layout.drawer import Drawer
 from layout.loading import BuildParts
 from layout.plan import (
     ASSIGNING,
-    DRAWER_FORMAT_VERSION,
     FILLING,
     GROUPING,
     BuildPlan,
     Progress,
-    ReadDrawers,
-    SaveDrawers,
 )
 from conftest import QuickParameters as _quick, Rectangle as _rectangle
 
@@ -29,86 +24,6 @@ from conftest import QuickParameters as _quick, Rectangle as _rectangle
 def _parts(count: int = 4, params=None):
     params = params or _quick(max_grid=3)
     return BuildParts({index: _rectangle(60.0 - 8.0 * index, 30.0) for index in range(count)}, params), params
-
-
-# ------------------------------------------------------------ drawer files
-
-
-def test_a_drawer_list_round_trips(tmp_path):
-    path = str(tmp_path / "drawers.json")
-    drawers = [Drawer(11, 9), Drawer(4, 3)]
-
-    SaveDrawers(path, drawers)
-
-    assert ReadDrawers(path) == drawers
-
-
-def test_a_drawer_file_records_cells_not_millimetres(tmp_path):
-    """The mm-to-cells conversion is one-way and lossy, so millimetres in
-    the file would record a number the system never uses again - and two
-    drawers that behave identically would be stored differently.
-    """
-    path = str(tmp_path / "drawers.json")
-    SaveDrawers(path, [Drawer(11, 9)])
-
-    payload = json.loads((tmp_path / "drawers.json").read_text())
-
-    assert payload["units"] == "cells"
-    assert payload["version"] == DRAWER_FORMAT_VERSION
-    assert payload["drawers"] == [{"width": 11, "height": 9}]
-
-
-def test_saving_no_drawers_is_refused(tmp_path):
-    with pytest.raises(ValueError, match="no drawers"):
-        SaveDrawers(str(tmp_path / "drawers.json"), [])
-
-
-def test_a_file_from_a_future_format_is_refused(tmp_path):
-    path = tmp_path / "drawers.json"
-    path.write_text(json.dumps({"version": 99, "units": "cells", "drawers": [{"width": 2, "height": 2}]}))
-
-    with pytest.raises(ValueError, match="format version"):
-        ReadDrawers(str(path))
-
-
-def test_a_file_in_the_wrong_units_is_refused(tmp_path):
-    """The whole risk with a drawer file is reading one kind of number as
-    another: 500x400 is a fine drawer in mm and an absurd one in cells.
-    """
-    path = tmp_path / "drawers.json"
-    path.write_text(json.dumps({"version": DRAWER_FORMAT_VERSION, "units": "mm", "drawers": [{"width": 500}]}))
-
-    with pytest.raises(ValueError, match="expected 'cells'"):
-        ReadDrawers(str(path))
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        {"width": 2.5, "height": 2},
-        {"width": True, "height": 2},
-        {"width": 2},
-        {"width": 0, "height": 2},
-        [2, 2],
-    ],
-)
-def test_a_drawer_that_is_not_whole_cells_is_refused(tmp_path, entry):
-    """Everything above this shifts bitmasks by these integers, so a bad
-    one has to be caught here rather than surfacing as an empty search.
-    """
-    path = tmp_path / "drawers.json"
-    path.write_text(json.dumps({"version": DRAWER_FORMAT_VERSION, "units": "cells", "drawers": [entry]}))
-
-    with pytest.raises(ValueError, match="drawer 0"):
-        ReadDrawers(str(path))
-
-
-def test_an_empty_drawer_list_is_refused(tmp_path):
-    path = tmp_path / "drawers.json"
-    path.write_text(json.dumps({"version": DRAWER_FORMAT_VERSION, "units": "cells", "drawers": []}))
-
-    with pytest.raises(ValueError, match="no drawers"):
-        ReadDrawers(str(path))
 
 
 # ------------------------------------------------------------ the feedback edge
@@ -620,6 +535,8 @@ def test_cancelling_keeps_the_best_answer_so_far():
 
     assert plan.cancelled
     assert plan.layouts, "the best grouping found should survive the stop"
+    assert plan.grouping is not None and plan.grouping.bins == [plan.layouts[k] for k in sorted(plan.layouts)]
+    assert plan.footprints == {k: layout.grid for k, layout in plan.layouts.items()}
     assert sum(len(layout.placements) for layout in plan.layouts.values()) == len(parts)
     assert plan.assignment is None, "a grouping still being improved says nothing about drawers"
     assert "cancelled" in plan.Report()
@@ -644,6 +561,8 @@ def test_stopping_during_the_opening_pass_hands_back_no_floorplan():
 
     assert plan.cancelled
     assert plan.layouts == {}, "a fragment must never survive as a plan"
+    assert plan.grouping is None
+    assert plan.footprints == {}
 
 
 def test_cancelling_immediately_still_returns_a_plan():
@@ -665,3 +584,26 @@ def test_an_uncancelled_search_is_not_flagged():
     plan = BuildPlan(parts, [Drawer(6, 6)], params, cancelled=lambda: False)
 
     assert not plan.cancelled
+
+
+def test_cancelling_a_resumed_plan_keeps_complete_start_and_drops_incomplete_opening():
+    """Stopping immediately on an already-complete resumed floorplan must
+    keep it rather than blanking the window; stopping before a newly added
+    part finishes opening must still hand back nothing rather than a plan
+    missing the new part.
+    """
+    parts, params = _parts(3)
+    first = BuildPlan(parts, [Drawer(6, 6)], params)
+    assert first.grouping is not None
+
+    kept = BuildPlan(parts, [Drawer(6, 6)], params, start=first.grouping, cancelled=lambda: True)
+    assert kept.cancelled
+    assert kept.assignment is None
+    assert kept.grouping is not None and kept.grouping.bins == first.grouping.bins
+
+    grown = dict(parts)
+    grown[99] = BuildParts({99: _rectangle(50.0, 25.0)}, params)[99]
+    incomplete = BuildPlan(grown, [Drawer(6, 6)], params, start=first.grouping, cancelled=lambda: True)
+    assert incomplete.cancelled
+    assert incomplete.layouts == {}
+    assert incomplete.grouping is None
