@@ -201,15 +201,6 @@ class _Oracle:
             self._bounds[ids] = self._Bound(ids)
         return self._bounds[ids]
 
-    def Cells(self, ids: frozenset[int]) -> int | None:
-        """What a bin holding exactly these parts actually costs, packing
-        it if need be. None if they do not fit any size.
-        """
-        if not ids:
-            return 0
-        layout = self.Smallest(ids)
-        return layout.cells if layout is not None else None
-
     def _Solve(self, ids: frozenset[int], grid: tuple[int, int]) -> Layout | None:
         if not ids:
             return None
@@ -286,34 +277,6 @@ def _FirstFit(oracle: _Oracle, parts: dict[int, Part], observer: Observer | None
     return bins
 
 
-def _Total(values: list[int | None]) -> int | None:
-    """The sum, or None if any part of it was impossible - a grouping with
-    one unpackable bin has no cost, not an infinite one.
-    """
-    total = 0
-    for value in values:
-        if value is None:
-            return None
-        total += value
-    return total
-
-
-def _Rebuild(oracle: _Oracle, bins: list[Layout], changes: dict[int, frozenset[int]]) -> list[Layout] | None:
-    """The bin list with some bins' contents replaced, or None if any of
-    them no longer packs. Emptied bins drop out.
-    """
-    updated: list[Layout | None] = list(bins)
-    for index, ids in changes.items():
-        if not ids:
-            updated[index] = None
-            continue
-        layout = oracle.Smallest(ids)
-        if layout is None:
-            return None
-        updated[index] = layout
-    return [layout for layout in updated if layout is not None]
-
-
 def _Improvement(oracle: _Oracle, bins: list[Layout], changes: dict[int, frozenset[int]]) -> list[Layout] | None:
     """The result of applying `changes`, if it costs strictly less than
     what it replaces.
@@ -321,19 +284,40 @@ def _Improvement(oracle: _Oracle, bins: list[Layout], changes: dict[int, frozens
     The bound check is what makes the search affordable, and it is sound
     only because `LowerBoundCells` never overestimates: if even the bound
     cannot beat the current cost, no packing of these sets can, and the
-    solver never has to be asked.
+    solver never has to be asked. Pricing then runs in one pass, bailing
+    out as soon as any changed bin fails to pack or the running total plus
+    remaining lower bounds can no longer beat `before`.
     """
     before = sum(bins[index].cells for index in changes)
 
-    bound = _Total([oracle.LowerBoundCells(ids) for ids in changes.values()])
-    if bound is None or bound >= before:
-        return None
+    bounds: dict[int, int] = {}
+    bound = 0
+    for index, ids in changes.items():
+        lower = oracle.LowerBoundCells(ids)
+        if lower is None:
+            return None
+        bounds[index] = lower
+        bound += lower
+        if bound >= before:
+            return None
 
-    cost = _Total([oracle.Cells(ids) for ids in changes.values()])
-    if cost is None or cost >= before:
-        return None
+    updated: list[Layout | None] = list(bins)
+    running_cost = 0
+    remaining_bound = bound
+    for index, ids in changes.items():
+        remaining_bound -= bounds[index]
+        if not ids:
+            updated[index] = None
+            continue
+        layout = oracle.Smallest(ids)
+        if layout is None:
+            return None
+        running_cost += layout.cells
+        if running_cost + remaining_bound >= before:
+            return None
+        updated[index] = layout
 
-    return _Rebuild(oracle, bins, changes)
+    return [layout for layout in updated if layout is not None]
 
 
 def _Candidates(contents: list[frozenset[int]]):
@@ -438,6 +422,39 @@ def Improve(
     if missing:
         raise ValueError(f"grouping holds parts {missing}, which were not given")
     return Grouping(_Improve(_MakeOracle(parts, params), list(grouping.bins), observer))
+
+
+def Resume(
+    parts: dict[int, Part],
+    start: Grouping,
+    params: LayoutParameters | None = None,
+    observer: Observer | None = None,
+    on_start: Callable[[Grouping], None] | None = None,
+) -> Grouping:
+    """Resume from an existing grouping over `parts`, opening one bin for
+    each part `start` does not yet hold and then running local search.
+
+    Shares one `_Oracle` across opening missing parts and improving them so
+    single-part bins priced while opening stay cached during local search.
+    Any bin untouched by an accepted move comes back as the same `Layout`
+    object.
+
+    `on_start`, if given, is called with the complete starting grouping
+    (saved bins plus newly opened ones) right before local search begins.
+    """
+    _RequireParts(parts)
+    unknown = sorted(start.PartIds() - set(parts))
+    if unknown:
+        raise ValueError(f"grouping holds parts {unknown}, which were not given")
+
+    oracle = _MakeOracle(parts, params)
+    missing = sorted(set(parts) - start.PartIds())
+    opened = _OnePerBin(oracle, missing)
+
+    resumed = Grouping(list(start.bins) + opened)
+    if on_start is not None:
+        on_start(resumed)
+    return Grouping(_Improve(oracle, list(resumed.bins), observer))
 
 
 def Group(

@@ -6,8 +6,7 @@ from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QLabel, QWidget
 
 from qt_utils.click_recorder import ClickRecorder, ClickRecorderParameters
-from qt_utils.widgets import CreateGroupBox, CreateSlider
-from capture.pipeline import Stage
+from qt_utils.widgets import AddSlider, CreateGroupBox
 from capture.segmenter import Segmenter, SegmenterLike
 
 # SAM2's processor typically ranks 3 mask hypotheses per click set (0 =
@@ -34,7 +33,7 @@ def _KeepClickedComponents(mask: np.ndarray, seed_points: list) -> np.ndarray:
     return np.isin(labels, list(seed_labels))
 
 
-class SegmenterStage(Stage):
+class SegmenterStage:
     """Qt wiring for a Segmenter.
 
     What the user configures here is mostly not a control panel but a set
@@ -53,6 +52,20 @@ class SegmenterStage(Stage):
         self.click_recorder: ClickRecorder | None = None
         self.mask: np.ndarray | None = None
         self._on_change: Callable[[], None] | None = None
+        # Raw hypotheses from the last Segment() call, keyed by the image
+        # object and prompt coordinates/labels so switching hypothesis index
+        # selects from the already-computed masks without re-running SAM2.
+        # Keying on image identity assumes callers replace rather than mutate
+        # `image` in place (true for SVGGui, which also re-attaches on
+        # every load).
+        self._cached_image = None
+        self._cached_prompt: tuple[tuple[tuple[int, int], ...], tuple[int, ...]] | None = None
+        self._cached_masks: np.ndarray | None = None
+
+    def _ClearCache(self) -> None:
+        self._cached_image = None
+        self._cached_prompt = None
+        self._cached_masks = None
 
     def AttachToImageWidget(
         self,
@@ -63,6 +76,7 @@ class SegmenterStage(Stage):
         """Start tracking clicks on `image_widget` as segmentation points."""
         self.click_recorder = ClickRecorder(image_widget, image_shape, self.click_recorder_parameters)
         self._on_change = on_change
+        self._ClearCache()
 
     def OnClick(self, ev: QMouseEvent | None) -> None:
         if self.click_recorder is None:
@@ -74,11 +88,21 @@ class SegmenterStage(Stage):
     def Run(self, image) -> None:
         if self.click_recorder is None or not self.click_recorder.image_points:
             self.mask = None
+            self._ClearCache()
             return
 
-        input_points = [[self.click_recorder.image_points]]
-        input_labels = [[self.click_recorder.image_labels]]
-        masks = self.segmenter.Segment(image, input_points, input_labels)
+        prompt = (
+            tuple((point[0], point[1]) for point in self.click_recorder.image_points),
+            tuple(self.click_recorder.image_labels),
+        )
+        if self._cached_masks is None or self._cached_image is not image or self._cached_prompt != prompt:
+            input_points = [[self.click_recorder.image_points]]
+            input_labels = [[self.click_recorder.image_labels]]
+            self._cached_masks = self.segmenter.Segment(image, input_points, input_labels)
+            self._cached_image = image
+            self._cached_prompt = prompt
+
+        masks = self._cached_masks
         hypothesis_index = min(self.segmenter.parameters.mask_hypothesis_index, masks.shape[1] - 1)
         mask = masks[0, hypothesis_index].astype(bool)
 
@@ -92,31 +116,31 @@ class SegmenterStage(Stage):
     def CreateWidget(self, on_change: Callable[[], None]) -> QWidget:
         widget, layout = CreateGroupBox("Segmentation")
 
-        def apply_erase_radius(value):
+        def apply_erase_radius(value: int) -> None:
             # Only affects future middle-clicks, not the current mask - no
             # need to rerun the pipeline.
             self.click_recorder_parameters.erase_radius = value
 
-        erase_slider = CreateSlider(
+        AddSlider(
+            layout,
             "Click Erase Radius (px):",
             1,
             50,
             int(self.click_recorder_parameters.erase_radius),
             apply_erase_radius,
         )
-        layout.addLayout(erase_slider["layout"])
 
-        def apply_mask_hypothesis(value):
+        def apply_mask_hypothesis(value: int) -> None:
             self.segmenter.parameters.mask_hypothesis_index = value
             on_change()
 
-        hypothesis_slider = CreateSlider(
+        AddSlider(
+            layout,
             "SAM Mask Hypothesis:",
             0,
             _MAX_MASK_HYPOTHESIS_INDEX,
             self.segmenter.parameters.mask_hypothesis_index,
             apply_mask_hypothesis,
         )
-        layout.addLayout(hypothesis_slider["layout"])
 
         return widget

@@ -1,16 +1,32 @@
-import matplotlib
-
-matplotlib.use("Agg")  # headless: no window should pop up when saving the PDF
+import os
+import subprocess
+import sys
 
 from capture.calibration import ArucoParameters
 from generate_aruco_sheet import MARKER_SIZE_MM, GenerateSheet, MarkerPositions
 
 
 def test_generate_sheet_writes_a_pdf(tmp_path):
+    """Writing the PDF in a fresh process must succeed without loading Qt or
+    matplotlib.pyplot (which would otherwise pick an interactive backend just
+    to save a file).
+    """
     output_path = tmp_path / "sheet.pdf"
+    script = (
+        "import sys, generate_aruco_sheet; "
+        "generate_aruco_sheet.GenerateSheet(sys.argv[1]); "
+        "assert 'PyQt5' not in sys.modules; "
+        "assert 'matplotlib.pyplot' not in sys.modules"
+    )
 
-    GenerateSheet(str(output_path))
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(output_path)],
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+        capture_output=True,
+        text=True,
+    )
 
+    assert result.returncode == 0, result.stderr
     assert output_path.exists()
     assert output_path.read_bytes().startswith(b"%PDF")
 

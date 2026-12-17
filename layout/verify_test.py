@@ -60,6 +60,12 @@ def test_polygon_inside_rejects_a_shape_poking_through_an_edge():
     assert not PolygonInside(_rectangle(10, 10, 45, 20), container)
     assert not PolygonInside(_rectangle(10, 10, 80, 80), container)
 
+    # All four vertices sit inside the U-shape and the first three edges stay
+    # inside its arms and base; only the closing edge (last vertex back to the
+    # first) cuts across the open notch.
+    spanning = np.array([[5, 25], [5, 5], [25, 5], [25, 25]], dtype=np.float64)
+    assert not PolygonInside(spanning, _u_shape())
+
 
 def test_check_layout_reports_a_clean_arrangement():
     parts = {0: BuildPart(_rectangle(20, 10)), 1: BuildPart(_rectangle(20, 10))}

@@ -30,10 +30,11 @@ rule that an explicit set wins.
 
 import json
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 
+from export.contour_io import ParseContours
 from layout.drawer import PLACED, AssignmentResult, Drawer, Slot
 from layout.grouping import Grouping
 from layout.parameters import LayoutParameters
@@ -48,6 +49,12 @@ SESSION_FORMAT_VERSION = 1
 # lattice. Tagged for the same reason the drawer file is: the risk with
 # these files is reading one kind of number as another kind of number.
 SESSION_UNITS = "mm"
+
+# Bumped only when a reader could otherwise misinterpret an older file,
+# and unit-tagged for the same reason `contour_io` is: the whole risk with
+# a drawer file is reading one number as another kind of number.
+DRAWER_FORMAT_VERSION = 1
+DRAWER_UNITS = "cells"
 
 # Parameters restored with a session. Deliberately not every field of
 # `LayoutParameters`: these are the ones the saved *geometry* depends on,
@@ -69,6 +76,58 @@ GEOMETRY_FIELDS = (
     "max_grid",
     "rotation",
 )
+
+
+def SaveDrawers(path: str, drawers: Sequence[Drawer]) -> None:
+    """Write a drawer list to `path` as JSON, in whole grid cells.
+
+    **Cells, not the millimeters they were measured from.** That
+    conversion is one-way and deliberately lossy - `DrawerCells` floors a
+    measurement onto the 42mm lattice - so millimeters in the file would
+    record a number the system never uses again, and two drawers that
+    behave identically would be stored differently. Cells are what every
+    level above `DrawerCells` speaks in, and so what the file remembers.
+    """
+    if not drawers:
+        raise ValueError("no drawers to save")
+
+    payload = {
+        "version": DRAWER_FORMAT_VERSION,
+        "units": DRAWER_UNITS,
+        "drawers": [{"width": drawer.width, "height": drawer.height} for drawer in drawers],
+    }
+    with open(path, "w") as handle:
+        json.dump(payload, handle, indent=1)
+        handle.write("\n")
+
+
+def ReadDrawers(path: str) -> list[Drawer]:
+    """Read a drawer list back, in whole grid cells.
+
+    Here rather than in `loading.py`, which is about contours, and rather
+    than in `drawer.py`, which is deliberately pure integer geometry with
+    no I/O anywhere in it.
+
+    Every drawer is validated on the way in. Everything above this treats
+    a `Drawer` as trustworthy integers - the assignment search shifts
+    bitmasks by them - so a fractional or negative size has to be refused
+    here rather than surfacing as an empty search much later.
+    """
+    with open(path) as handle:
+        payload = json.load(handle)
+
+    if not isinstance(payload, dict):
+        raise ValueError(f"{path} is not a drawer file")
+
+    version = payload.get("version")
+    if version != DRAWER_FORMAT_VERSION:
+        raise ValueError(f"{path} is format version {version}, this build reads {DRAWER_FORMAT_VERSION}")
+
+    units = payload.get("units")
+    if units != DRAWER_UNITS:
+        raise ValueError(f"{path} is in '{units}', expected '{DRAWER_UNITS}'")
+
+    return _Drawers(path, payload.get("drawers"))
 
 
 @dataclass(frozen=True)
@@ -172,7 +231,7 @@ def LoadSession(path: str) -> Session:
     if units != SESSION_UNITS:
         raise ValueError(f"{path} is in '{units}', expected '{SESSION_UNITS}'")
 
-    contours = _Contours(path, payload.get("contours"))
+    contours = ParseContours(payload.get("contours"), source=path)
     drawers = _Drawers(path, payload.get("drawers"))
     bins = _Bins(path, payload.get("bins"), contours)
 
@@ -265,30 +324,34 @@ def _SlotPayload(slot: Slot) -> dict:
     return {"bin": slot.bin_id, "drawer": slot.drawer, "cell": list(slot.cell), "turned": slot.turned}
 
 
-def _Contours(path: str, raw: Any) -> dict[int, np.ndarray]:
-    if not isinstance(raw, dict) or not raw:
-        raise ValueError(f"{path} contains no contours")
+def _ParseDrawerEntry(index: int, entry: object) -> Drawer:
+    """One drawer from a file, validated into whole cells.
 
-    contours = {}
-    for key, points in raw.items():
-        try:
-            part_id = int(key)
-        except ValueError:
-            raise ValueError(f"contour key '{key}' is not an integer id") from None
+    The index is named rather than the entry, because a file of a dozen
+    drawers with one bad one in it is otherwise a guessing game.
+    """
+    if not isinstance(entry, dict):
+        raise ValueError(f"drawer {index} is {type(entry).__name__}, expected an object")
 
-        array = np.asarray(points, dtype=np.float64)
-        if array.ndim != 2 or array.shape[1] != 2 or len(array) < 3:
-            raise ValueError(f"contour {part_id} has shape {array.shape}, expected (N, 2) with at least 3 points")
-        if not np.isfinite(array).all():
-            raise ValueError(f"contour {part_id} contains a non-finite coordinate")
-        contours[part_id] = array
-    return contours
+    size = []
+    for name in ("width", "height"):
+        value = entry.get(name)
+        # `bool` is an `int` in Python, and `{"width": true}` is a typo
+        # rather than a one-cell drawer.
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"drawer {index} has {name} {value!r}; sizes are whole grid cells")
+        size.append(value)
+
+    try:
+        return Drawer(size[0], size[1])
+    except ValueError as error:
+        raise ValueError(f"drawer {index}: {error}") from None
 
 
 def _Drawers(path: str, raw: Any) -> list[Drawer]:
     if not isinstance(raw, list) or not raw:
         raise ValueError(f"{path} contains no drawers")
-    return [Drawer(int(entry["width"]), int(entry["height"])) for entry in raw]
+    return [_ParseDrawerEntry(index, entry) for index, entry in enumerate(raw)]
 
 
 def _Bins(path: str, raw: Any, contours: dict[int, np.ndarray]) -> list[Layout]:

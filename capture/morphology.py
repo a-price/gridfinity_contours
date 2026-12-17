@@ -95,14 +95,16 @@ class Morphology:
         # extent instead of across its visual middle.
         bbox_center = box.center + (box.min1 + box.max1) / 2 * box.pc1 + (box.min2 + box.max2) / 2 * box.pc2
 
-        variants = [mask_image]
-        if self.parameters.symmetrize_lateral:
-            variants.append(_ReflectAcrossAxis(mask_u8, bbox_center, box.pc1) > 0)
-        if self.parameters.symmetrize_longitudinal:
-            variants.append(_ReflectAcrossAxis(mask_u8, bbox_center, box.pc2) > 0)
-
         combine = np.logical_and if self.parameters.symmetry_combine == "and" else np.logical_or
-        result = variants[0]
-        for variant in variants[1:]:
-            result = combine(result, variant)
+        result = mask_image
+        # Compose sequentially so enabling both axes reflects the already-
+        # symmetrized mask across the second axis, covering the 180-degree
+        # quadrant too rather than combining two independent reflections.
+        for enabled, axis in (
+            (self.parameters.symmetrize_lateral, box.pc1),
+            (self.parameters.symmetrize_longitudinal, box.pc2),
+        ):
+            if enabled:
+                reflected = _ReflectAcrossAxis(result.astype(np.uint8) * 255, bbox_center, axis) > 0
+                result = combine(result, reflected)
         return result

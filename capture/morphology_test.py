@@ -78,3 +78,35 @@ def test_empty_mask_with_symmetry_enabled_is_a_safe_noop():
     result = morph.Apply(mask)
 
     assert not result.any()
+
+
+def test_dual_axis_symmetry_composes_into_all_four_quadrants():
+    """With both axes enabled, an asymmetry in one quadrant must propagate to
+    all four quadrants - including the diagonally opposite (180-degree)
+    quadrant, not only the two single-axis mirrors.
+    """
+    and_morph = _morphology(symmetrize_lateral=True, symmetrize_longitudinal=True, symmetry_combine="and")
+    carved = and_morph.Apply(_make_notched_mask())
+    assert not carved[25, 42], "original upper-left notch"
+    assert not carved[25, 57], "lateral mirror (upper-right)"
+    assert not carved[114, 42], "longitudinal mirror (lower-left)"
+    assert not carved[114, 57], "composed mirror (lower-right)"
+    assert carved[70, 50], "center body stays intact"
+
+    # Four symmetric corner tabs anchor the PCA bounding box around (69.5, 49.5)
+    # without tilting its axes, so a single-quadrant bump stays strictly inside
+    # the box and only reaches the diagonally opposite quadrant via composition.
+    bumped = np.zeros((140, 100), dtype=bool)
+    bumped[10:130, 40:60] = True
+    bumped[10:20, 35:40] = True
+    bumped[10:20, 60:65] = True
+    bumped[120:130, 35:40] = True
+    bumped[120:130, 60:65] = True
+    bumped[25:35, 36:40] = True  # single-quadrant bump in upper-left
+
+    or_morph = _morphology(symmetrize_lateral=True, symmetrize_longitudinal=True, symmetry_combine="or")
+    filled = or_morph.Apply(bumped)
+    assert filled[30, 38], "original upper-left bump"
+    assert filled[30, 61], "lateral mirror (upper-right)"
+    assert filled[109, 38], "longitudinal mirror (lower-left)"
+    assert filled[109, 61], "composed mirror (lower-right)"

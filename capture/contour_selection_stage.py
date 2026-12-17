@@ -3,13 +3,12 @@ from typing import Callable
 from PyQt5.QtWidgets import QWidget
 
 from capture.contour_extraction import ContourSelection
-from qt_utils.widgets import CreateGroupBox, CreateSlider
-from capture.pipeline import Stage
+from qt_utils.widgets import AddSlider, CreateGroupBox
 
 _EPSILON_SLIDER_SCALE = 1000  # slider is int-only; epsilon_fraction is a small float
 
 
-class ContourSelectionStage(Stage):
+class ContourSelectionStage:
     """Qt wiring for ContourSelection: a debounced slider for the
     simplification threshold. Selection itself is not in this widget at
     all - it happens by clicking directly on the shared image view, which
@@ -25,12 +24,11 @@ class ContourSelectionStage(Stage):
     def CreateWidget(self, on_change: Callable[[], None]) -> QWidget:
         widget, layout = CreateGroupBox("Contour Selection")
 
-        def apply(value):
+        def apply(value: int) -> None:
             self.contour_selection.parameters.epsilon_fraction = value / _EPSILON_SLIDER_SCALE
             on_change()
 
         default = round(self.contour_selection.parameters.epsilon_fraction * _EPSILON_SLIDER_SCALE)
-        slider = CreateSlider("Contour Simplification (finer → coarser):", 1, 50, default, apply)
-        layout.addLayout(slider["layout"])
+        AddSlider(layout, "Contour Simplification (finer → coarser):", 1, 50, default, apply)
 
         return widget

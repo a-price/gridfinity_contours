@@ -63,7 +63,7 @@ def test_loading_two_files_keeps_both(gui, tmp_path):
     gui.load_contours([second])
 
     assert len(gui.contours) == 2
-    assert gui.sources == [first, second]
+    assert gui.source_group.sources == [first, second]
 
 
 def test_contours_are_renumbered_so_two_sessions_do_not_collide(gui, tmp_path):
@@ -86,16 +86,16 @@ def test_svgs_and_dumps_can_be_mixed(gui, tmp_path):
 def test_clearing_removes_everything(gui, tmp_path):
     gui.load_contours([_dump(tmp_path, "a.json", {0: _rectangle(20.0, 10.0)})])
 
-    gui.clear_contours()
+    gui.source_group.Clear()
 
     assert gui.contours == {}
-    assert gui.sources == []
+    assert gui.source_group.sources == []
 
 
 def test_the_panel_lists_what_is_loaded(gui, tmp_path):
     gui.load_contours([_dump(tmp_path, "spoons.json", {0: _rectangle(20.0, 10.0)})])
 
-    text = gui.source_label.text()
+    text = gui.source_group.status_label.text()
     assert "1 contours" in text
     assert "spoons.json" in text
 
@@ -107,7 +107,7 @@ def test_an_unreadable_file_is_reported_not_raised(gui, tmp_path):
 
     gui.load_contours([str(bad)])
 
-    assert "Could not load" in gui.source_label.text()
+    assert "Could not load" in gui.source_group.status_label.text()
     assert gui.contours == {}
 
 
@@ -151,6 +151,7 @@ def test_a_packed_layout_reaches_the_image_view(gui, tmp_path):
 
     pixmap = gui.image_label.pixmap()
     assert pixmap is not None and not pixmap.isNull()
+    assert (gui.image_label.minimumWidth(), gui.image_label.minimumHeight()) == (1, 1)
 
 
 def test_the_view_prompts_before_anything_is_packed(gui):
@@ -312,6 +313,23 @@ def test_closing_the_window_does_not_leave_a_thread_running(gui, tmp_path):
     gui.close()
 
     assert gui._worker is None or not gui._worker.isRunning()
+
+
+def test_a_failing_pack_reports_the_error_and_restores_the_window(gui):
+    """A degenerate contour raises inside BuildParts on the worker thread;
+    teardown must still run on `finished` so the window is never left wedged.
+    """
+    import numpy as np
+
+    gui.source_group.contours = {0: np.array([[0.0, 0.0], [1.0, 0.0]])}
+
+    _pack(gui)
+
+    assert gui._worker is None
+    assert gui.source_group.isEnabled()
+    assert gui.export_group.isEnabled()
+    assert gui.layout_panel._status_label is not None
+    assert "failed" in gui.layout_panel._status_label.text()
 
 
 # ----------------------------------------------------------------- the real thing

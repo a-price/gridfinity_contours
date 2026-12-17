@@ -39,9 +39,8 @@ The best grouping seen is kept as it goes, so a cancelled run still
 returns the best answer it had rather than nothing.
 """
 
-import json
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Callable, Sequence
 
 from layout.drawer import (
@@ -55,8 +54,7 @@ from layout.drawer import (
     LargestFreeRegion,
     Trial,
 )
-from layout.grouping import FILLING, Group, Grouping, Improve, Step
-from layout.packer import Pack
+from layout.grouping import FILLING, Group, Grouping, Resume, Step
 from layout.parameters import LayoutParameters
 from layout.part import Part
 from layout.placement import Layout
@@ -74,92 +72,6 @@ ASSIGNING = "assigning"
 # Fast enough to read as live, slow enough that the drawing is a rounding
 # error against the search.
 DEFAULT_REPORT_INTERVAL = 0.25
-
-# Bumped only when a reader could otherwise misinterpret an older file,
-# and unit-tagged for the same reason `contour_io` is: the whole risk with
-# a drawer file is reading one number as another kind of number.
-DRAWER_FORMAT_VERSION = 1
-DRAWER_UNITS = "cells"
-
-
-def SaveDrawers(path: str, drawers: Sequence[Drawer]) -> None:
-    """Write a drawer list to `path` as JSON, in whole grid cells.
-
-    **Cells, not the millimeters they were measured from.** That
-    conversion is one-way and deliberately lossy - `DrawerCells` floors a
-    measurement onto the 42mm lattice - so millimeters in the file would
-    record a number the system never uses again, and two drawers that
-    behave identically would be stored differently. Cells are what every
-    level above `DrawerCells` speaks in, and so what the file remembers.
-    """
-    if not drawers:
-        raise ValueError("no drawers to save")
-
-    payload = {
-        "version": DRAWER_FORMAT_VERSION,
-        "units": DRAWER_UNITS,
-        "drawers": [{"width": drawer.width, "height": drawer.height} for drawer in drawers],
-    }
-    with open(path, "w") as handle:
-        json.dump(payload, handle, indent=1)
-        handle.write("\n")
-
-
-def ReadDrawers(path: str) -> list[Drawer]:
-    """Read a drawer list back, in whole grid cells.
-
-    Here rather than in `loading.py`, which is about contours, and rather
-    than in `drawer.py`, which is deliberately pure integer geometry with
-    no I/O anywhere in it.
-
-    Every drawer is validated on the way in. Everything above this treats
-    a `Drawer` as trustworthy integers - the assignment search shifts
-    bitmasks by them - so a fractional or negative size has to be refused
-    here rather than surfacing as an empty search much later.
-    """
-    with open(path) as handle:
-        payload = json.load(handle)
-
-    if not isinstance(payload, dict):
-        raise ValueError(f"{path} is not a drawer file")
-
-    version = payload.get("version")
-    if version != DRAWER_FORMAT_VERSION:
-        raise ValueError(f"{path} is format version {version}, this build reads {DRAWER_FORMAT_VERSION}")
-
-    units = payload.get("units")
-    if units != DRAWER_UNITS:
-        raise ValueError(f"{path} is in '{units}', expected '{DRAWER_UNITS}'")
-
-    raw = payload.get("drawers")
-    if not isinstance(raw, list) or not raw:
-        raise ValueError(f"{path} contains no drawers")
-
-    return [_ParseDrawerEntry(index, entry) for index, entry in enumerate(raw)]
-
-
-def _ParseDrawerEntry(index: int, entry: object) -> Drawer:
-    """One drawer from a file, validated into whole cells.
-
-    The index is named rather than the entry, because a file of a dozen
-    drawers with one bad one in it is otherwise a guessing game.
-    """
-    if not isinstance(entry, dict):
-        raise ValueError(f"drawer {index} is {type(entry).__name__}, expected an object")
-
-    size = []
-    for name in ("width", "height"):
-        value = entry.get(name)
-        # `bool` is an `int` in Python, and `{"width": true}` is a typo
-        # rather than a one-cell drawer.
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError(f"drawer {index} has {name} {value!r}; sizes are whole grid cells")
-        size.append(value)
-
-    try:
-        return Drawer(size[0], size[1])
-    except ValueError as error:
-        raise ValueError(f"drawer {index}: {error}") from None
 
 
 @dataclass(frozen=True)
@@ -230,6 +142,9 @@ class StoragePlan:
     """Where every object ends up: which bin it shares, and which drawer
     that bin goes in.
 
+    `layouts` is the single source of truth for the bins; `footprints` and
+    `grouping` are derived from it so they can never drift out of sync.
+
     Holds the parts it was built from, because every drawing downstream
     needs them and re-deriving them from contours would rasterize the
     whole library a second time.
@@ -245,13 +160,23 @@ class StoragePlan:
     parts: dict[int, Part]
     layouts: dict[int, Layout]
     assignment: AssignmentResult | None = None
-    grouping: Grouping | None = None
     cancelled: bool = False
-    footprints: dict[int, tuple[int, int]] = field(default_factory=dict)
     # Which of `layouts` were held fixed rather than searched for. Always
     # the lowest ids, since `BuildPlan` lays them down first - so a pin
     # survives a re-plan as the same bin number rather than moving about.
     pinned: frozenset[int] = frozenset()
+
+    @property
+    def footprints(self) -> dict[int, tuple[int, int]]:
+        """Each bin's `(n, m)` grid size, keyed by bin id."""
+        return {bin_id: layout.grid for bin_id, layout in self.layouts.items()}
+
+    @property
+    def grouping(self) -> Grouping | None:
+        """The bins as a `Grouping`, or None when the plan holds no bins."""
+        if not self.layouts:
+            return None
+        return Grouping([self.layouts[bin_id] for bin_id in sorted(self.layouts)])
 
     @property
     def placed(self) -> bool:
@@ -283,9 +208,10 @@ class StoragePlan:
         if self.assignment is None:
             return "\n".join(lines)
 
-        lines.append(self.assignment.Report(self.footprints))
-        free = FreeCells(self.drawers, self.footprints, self.assignment)
-        largest = LargestFreeRegion(self.drawers, self.footprints, self.assignment)
+        footprints = self.footprints
+        lines.append(self.assignment.Report(footprints))
+        free = FreeCells(self.drawers, footprints, self.assignment)
+        largest = LargestFreeRegion(self.drawers, footprints, self.assignment)
         for index, drawer in enumerate(self.drawers):
             lines.append(
                 f"drawer {index} ({drawer.width}x{drawer.height}): "
@@ -358,6 +284,7 @@ class _Watcher:
         self.phase = GROUPING
         self.bins = tuple(start.bins)
         self._best_cells = start.cells
+        self._Tick()
 
     def OnGrouping(self, step: Step) -> None:
         """Keep the cheapest *complete* grouping seen, and before there is
@@ -455,9 +382,9 @@ def BuildPlan(
     `start`, if given, is a grouping to resume from rather than to
     rediscover - the arrangement a previous session settled on. Parts it
     does not account for are opened into bins of their own and the local
-    search takes it from there, which leaves every bin it cannot improve
-    exactly as it was. That is what makes adding one tool to a settled
-    library a matter of printing one bin instead of twelve; see `_Regroup`.
+    search takes it from there via `grouping.Resume`, leaving every bin it
+    cannot improve untouched. That is what makes adding one tool to a
+    settled library a matter of printing one bin instead of twelve.
 
     `pinned` is stronger and simpler: those bins are held out of the search
     altogether. `start` is a *hint* - a good starting point the search is
@@ -498,8 +425,24 @@ def BuildPlan(
     params = _RestrictedToDrawers(params, drawers)
 
     watcher = _Watcher(report, cancelled, interval, len(parts), pinned)
+    resumed_start = _Unpinned(start, held)
     try:
-        found = _Regroup(free, params, _Unpinned(start, held), watcher) if free else Grouping([])
+        if not free:
+            found = Grouping([])
+        elif resumed_start is None:
+            if cancelled is not None and cancelled():
+                raise _Cancelled()
+            found = Group(free, params, observer=watcher.OnGrouping)
+        else:
+            if set(free) - resumed_start.PartIds() and cancelled is not None and cancelled():
+                raise _Cancelled()
+            found = Resume(
+                free,
+                resumed_start,
+                params,
+                observer=watcher.OnGrouping,
+                on_start=watcher.Resume,
+            )
     except _Cancelled:
         # The pinned bins alone are not an arrangement of the library, so a
         # search stopped before it completed one hands back nothing, exactly
@@ -509,13 +452,11 @@ def BuildPlan(
             drawers=tuple(drawers),
             parts=parts,
             layouts=dict(enumerate(stopped)),
-            footprints={index: layout.grid for index, layout in enumerate(stopped)},
             cancelled=True,
             pinned=frozenset(range(len(pinned))) if stopped else frozenset(),
         )
 
-    grouping = Grouping(list(pinned) + list(found.bins))
-    layouts = dict(enumerate(grouping.bins))
+    layouts = dict(enumerate(list(pinned) + list(found.bins)))
     footprints = {index: layout.grid for index, layout in layouts.items()}
 
     watcher.phase = ASSIGNING
@@ -535,8 +476,6 @@ def BuildPlan(
         parts=parts,
         layouts=layouts,
         assignment=assignment,
-        grouping=grouping,
-        footprints=footprints,
         pinned=frozenset(range(len(pinned))),
     )
 
@@ -569,65 +508,17 @@ def _Unpinned(start: Grouping | None, held: frozenset[int]) -> Grouping | None:
     and handing the search a starting point that still contained the
     pinned parts would have it group them a second time. Parts freed by
     dropping such a bin are simply not in the starting point any more, so
-    `_Regroup` opens fresh bins for them - which is the right answer: their
-    old bin no longer exists.
+    `grouping.Resume` opens fresh bins for them - which is the right
+    answer: their old bin no longer exists.
 
     Nothing left means no starting point at all, not an empty one: an
-    empty `Grouping` would send `_Regroup` down its resume path and open a
+    empty `Grouping` would send `BuildPlan` down its resume path and open a
     bin per part, which is a materially worse opening than first fit.
     """
     if start is None:
         return None
     kept = [layout for layout in start.bins if not (set(layout.placements) & held)]
     return Grouping(kept) if kept else None
-
-
-def _Regroup(
-    parts: dict[int, Part],
-    params: LayoutParameters,
-    start: Grouping | None,
-    watcher: "_Watcher",
-) -> Grouping:
-    """Partition `parts` into bins, from scratch or from `start`.
-
-    From scratch is `Group`: first-fit for a starting point, then local
-    search. From `start` is the same local search on an arrangement
-    somebody already has, with any part `start` does not account for
-    opened into a bin of its own first.
-
-    **The stability this buys is the point, and it is a property of
-    `Improve` rather than of anything here.** The local search only ever
-    accepts a move that lowers the total cell count, and a bin no accepted
-    move touched is carried through as the very same `Layout` object - the
-    same grid, the same placements, to the millimetre. So adding one tool
-    to a settled library reprints the bins the search could genuinely
-    improve and leaves every other bin exactly as it was printed. Starting
-    over would re-derive an equally good answer that shared nothing with
-    the shelf of bins already sitting in the drawer.
-    """
-    if start is None:
-        return Group(parts, params, observer=watcher.OnGrouping)
-
-    missing = sorted(set(parts) - start.PartIds())
-    bins = list(start.bins)
-    for part_id in missing:
-        # One bin each, at its own smallest size - the same baseline
-        # `OnePerBin` uses, and the honest starting point for a part
-        # nothing has yet decided anything about.
-        opened = Pack({part_id: parts[part_id]}, params).layout
-        if opened is None:
-            raise ValueError(
-                f"part {part_id} does not fit any bin these drawers can hold, so it cannot be added to this floorplan"
-            )
-        bins.append(opened)
-
-    # Seeded with the grown arrangement rather than the saved one, so the
-    # first frame accounts for every part - including the tool just added,
-    # sitting in a bin of its own until the search finds it somewhere
-    # better. The saved floorplan alone would under-count the library.
-    resumed = Grouping(bins)
-    watcher.Resume(resumed)
-    return Improve(parts, resumed, params, observer=watcher.OnGrouping)
 
 
 def _RestrictedToDrawers(params: LayoutParameters, drawers: Sequence[Drawer]) -> LayoutParameters:

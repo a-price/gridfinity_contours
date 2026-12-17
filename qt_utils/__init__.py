@@ -1,14 +1,14 @@
 """Qt helpers with no knowledge of this project in them.
 
-    widgets          labeled slider, spin box, combo box, group box
+    widgets          labeled slider, spin box, combo box, check box, group box, pixmap helper
     click_recorder   clicks on a displayed image, in the image's own pixels
     window_capture   a window as an array, once it has stopped changing
     headless         the environment Qt needs to run with no display
 
 Nothing here mentions a contour, a bin or a drawer. That is the whole
-membership test, and it is what separates this from `capture.pipeline`: a
-`Stage` and a `Pipeline` are this project's idea of how a capture step is
-structured, while a spin box that waits for you to stop typing is not.
+membership test, and it is what separates this from `capture.pipeline`:
+`Pipeline` is this project's idea of how capture steps are sequenced, while
+a spin box that waits for you to stop typing is not.
 
 Two of these exist because Qt's obvious signal is the wrong one. A control
 edited continuously must not report every intermediate value, or whatever

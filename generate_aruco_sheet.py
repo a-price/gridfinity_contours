@@ -19,21 +19,19 @@ is real-world scale needs.
 import sys
 
 import cv2
-import matplotlib.pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 
 from capture.calibration import (
     ARUCO_MARKER_SIZE_MM,
     ARUCO_SHEET_MARGIN_MM,
+    LETTER_HEIGHT_MM,
+    LETTER_WIDTH_MM,
     DefaultArucoMarkerPositions,
-    PaperCalibration,
 )
-from qt_utils.widgets import FixQtOpenCvPluginPath
 
-FixQtOpenCvPluginPath()
-
-
-PAGE_WIDTH_MM = PaperCalibration.WIDTH_MM
-PAGE_HEIGHT_MM = PaperCalibration.HEIGHT_MM
+PAGE_WIDTH_MM = LETTER_WIDTH_MM
+PAGE_HEIGHT_MM = LETTER_HEIGHT_MM
 MM_PER_INCH = 25.4
 
 # Sourced from calibration.py so this sheet and ArucoParameters' defaults
@@ -50,8 +48,8 @@ DEFAULT_DPI = 150
 
 def MarkerPositions() -> dict[int, tuple[float, float]]:
     """Marker IDs 0-3, one near each corner (top-left origin, y down - the
-    same convention as PaperCalibration/ArucoCalibration), inset far enough
-    from the page edge to survive typical printer margins.
+    same convention as ArucoCalibration), inset far enough from the page
+    edge to survive typical printer margins.
     """
     return DefaultArucoMarkerPositions(MARKER_SIZE_MM, PAGE_WIDTH_MM, PAGE_HEIGHT_MM, MARGIN_MM)
 
@@ -61,7 +59,11 @@ def GenerateSheet(output_path: str, dpi: int = DEFAULT_DPI) -> None:
     positions = MarkerPositions()
     half = MARKER_SIZE_MM / 2
 
-    fig = plt.figure(figsize=(PAGE_WIDTH_MM / MM_PER_INCH, PAGE_HEIGHT_MM / MM_PER_INCH))
+    # Direct Figure rather than pyplot so this script never triggers an
+    # interactive Qt backend (or needs a display) just to save a file -
+    # matching export/pdf_writer.py.
+    fig = Figure(figsize=(PAGE_WIDTH_MM / MM_PER_INCH, PAGE_HEIGHT_MM / MM_PER_INCH))
+    FigureCanvasAgg(fig)
     ax = fig.add_axes((0, 0, 1, 1))  # fill the whole page, no margins
     ax.set_xlim(0, PAGE_WIDTH_MM)
     ax.set_ylim(PAGE_HEIGHT_MM, 0)  # origin top-left, y increases downward
@@ -98,7 +100,6 @@ def GenerateSheet(output_path: str, dpi: int = DEFAULT_DPI) -> None:
     # Format from the extension rather than forced, so this one function
     # writes both the sheet you print and the picture of it in the README.
     fig.savefig(output_path, dpi=dpi)
-    plt.close(fig)
 
     print(f"Wrote {output_path}")
     print("Marker positions (mm, top-left origin) for ArucoCalibration.parameters:")

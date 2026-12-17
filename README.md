@@ -42,7 +42,9 @@ huggingface-cli download facebook/sam2-hiera-tiny
 Then, in order:
 
 **1. Print the calibration sheet** at 100% scale — "actual size", never
-"fit to page".
+"fit to page". A ready-to-print copy is checked in at
+[`aruco_calibration_sheet.pdf`](aruco_calibration_sheet.pdf), or regenerate it
+with:
 
 ```
 .venv/bin/python3 generate_aruco_sheet.py
@@ -66,6 +68,10 @@ press Export.
 
 **5. Print** the `.scad` each bin exports, and the floorplan PDF to lay
 them out with.
+
+Want to try the layout and floorplan tools before photographing anything? See
+[examples/](examples/) for a sample drawer list, a saved session, and a packed
+three-spoon bin, plus sample contours in [test_data/](test_data/).
 
 ## Watching it work
 

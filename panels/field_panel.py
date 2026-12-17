@@ -17,12 +17,13 @@ the panel feel broken while the answer sat one part away.
 from typing import Callable
 
 import numpy as np
-from PyQt5.QtWidgets import QCheckBox, QLabel, QWidget
+from PyQt5.QtWidgets import QLabel, QWidget
 
-from qt_utils.widgets import CreateGroupBox, CreateSpinBox
 from layout.field import FieldView, PixelToLocal, RenderField
 from layout.parameters import LayoutParameters
 from layout.part import DISTANT_MM, BuildPart, Part
+from panels.controls import ClearanceSummary
+from qt_utils.widgets import AddCheckBox, AddSpinBox, CreateGroupBox
 
 # Named rather than inline so a test can find the toggle it means to
 # click, the same way `layout_panel_test` finds a button by its text.
@@ -174,13 +175,7 @@ class FieldPanel:
     def CreateWidget(self, on_change: Callable[[], None]) -> QWidget:
         widget, layout = CreateGroupBox("Field")
 
-        clearances = QLabel()
-
-        def show_clearances() -> None:
-            clearances.setText(
-                f"→ pockets cut {self.parameters.pocket_offset:.2f}mm oversize, then "
-                f"{self.parameters.c_pair:.2f}mm dividers and {self.parameters.c_wall:.2f}mm walls"
-            )
+        clearances = QLabel(ClearanceSummary(self.parameters))
 
         def rebuild() -> None:
             self._Build()
@@ -194,7 +189,8 @@ class FieldPanel:
             self.parameters.resolution = value
             rebuild()
 
-        resolution = CreateSpinBox(
+        AddSpinBox(
+            layout,
             "Resolution (mm per raster cell):",
             0.05,
             2.0,
@@ -202,7 +198,6 @@ class FieldPanel:
             apply_resolution,
             suffix=" mm",
         )
-        layout.addLayout(resolution["layout"])
 
         # The clearances beside it stay read-only, same as in LayoutPanel:
         # they are what a printable divider and wall measure, not something
@@ -211,10 +206,11 @@ class FieldPanel:
         # than a label.
         def apply_offset(value: float) -> None:
             self.parameters.pocket_offset = value
-            show_clearances()
+            clearances.setText(ClearanceSummary(self.parameters))
             rebuild()
 
-        offset = CreateSpinBox(
+        AddSpinBox(
+            layout,
             "Pocket Offset (grows the outline being rasterized):",
             0.0,
             10.0,
@@ -222,8 +218,6 @@ class FieldPanel:
             apply_offset,
             suffix=" mm",
         )
-        layout.addLayout(offset["layout"])
-        show_clearances()
         layout.addWidget(clearances)
 
         # The rest change only the drawing, so they redraw without
@@ -232,7 +226,8 @@ class FieldPanel:
             self.view.pixels_per_mm = value
             on_change()
 
-        scale = CreateSpinBox(
+        AddSpinBox(
+            layout,
             "Scale (screen pixels per mm):",
             0.5,
             40.0,
@@ -240,13 +235,13 @@ class FieldPanel:
             apply_scale,
             decimals=1,
         )
-        layout.addLayout(scale["layout"])
 
         def apply_band(value: float) -> None:
             self.view.band_mm = value
             on_change()
 
-        band = CreateSpinBox(
+        AddSpinBox(
+            layout,
             "Contour Lines (spacing):",
             0.1,
             10.0,
@@ -255,25 +250,18 @@ class FieldPanel:
             decimals=2,
             suffix=" mm",
         )
-        layout.addLayout(band["layout"])
 
         def apply_gradient(checked: bool) -> None:
             self.view.gradient = checked
             on_change()
 
-        gradient_box = QCheckBox(GRADIENT_LABEL)
-        gradient_box.setChecked(self.view.gradient)
-        gradient_box.toggled.connect(apply_gradient)
-        layout.addWidget(gradient_box)
+        AddCheckBox(layout, GRADIENT_LABEL, self.view.gradient, apply_gradient)
 
         def apply_samples(checked: bool) -> None:
             self.view.samples = checked
             on_change()
 
-        samples_box = QCheckBox(SAMPLES_LABEL)
-        samples_box.setChecked(self.view.samples)
-        samples_box.toggled.connect(apply_samples)
-        layout.addWidget(samples_box)
+        AddCheckBox(layout, SAMPLES_LABEL, self.view.samples, apply_samples)
 
         self._status_label = QLabel(self.Summary())
         self._status_label.setWordWrap(True)

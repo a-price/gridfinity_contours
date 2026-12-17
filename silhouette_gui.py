@@ -1,8 +1,8 @@
 """Interactive capture: photo to rectified, real-world-scale contour.
 
-Each stage owns its inputs, outputs and (where relevant) debug layer, and
-edits whatever parameters object stands behind it - see `capture.pipeline`
-for where those live. This window wires them into one Qt session:
+Each stage owns its inputs and outputs and edits whatever parameters object
+stands behind it - see `capture.pipeline` for where those live. This window
+wires them into one Qt session:
 
   * Load Image
   * Segment Object Contour (SAM2, restricted to the clicked connected
@@ -14,11 +14,10 @@ for where those live. This window wires them into one Qt session:
     The dump is what `layout_cli.py` reads, so this button is the whole
     bridge from the capture half of the project to the layout half.
 
-Calibration is ArucoCalibration, the only strategy this window builds:
-print generate_aruco_sheet.py's PDF, place it in frame, and its markers
-get detected automatically. If no markers are detected (e.g. no sheet in
-frame), update_rectified_contours() falls back to pixel-space output
-rather than failing.
+Calibration uses ArucoCalibration: print generate_aruco_sheet.py's PDF,
+place it in frame, and its markers get detected automatically. If no
+markers are detected (e.g. no sheet in frame), update_rectified_contours()
+falls back to pixel-space output rather than failing.
 """
 
 import argparse
@@ -36,10 +35,9 @@ from PyQt5.QtWidgets import (
     QLabel,
     QWidget,
     QTextEdit,
-    QComboBox,
 )
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QImage, QPixmap, QMouseEvent
+from PyQt5.QtGui import QMouseEvent
 
 from qt_utils.click_recorder import ImagePixelsPerScreenPixel, WidgetToImageCoords
 from capture.segmenter import Segmenter
@@ -49,9 +47,9 @@ from capture.calibration_stage import ArucoCalibrationStage
 from geometry.pca_box import PCABox
 from capture.contour_extraction import FindContours
 from capture.contour_selection_stage import ContourSelectionStage
-from capture.rectify import Rectify
+from capture.rectify import RectifyContours
 from capture.svg_export_stage import SvgExportStage
-from qt_utils.widgets import FixQtOpenCvPluginPath
+from qt_utils.widgets import AddChoice, BgrToPixmap, FixQtOpenCvPluginPath
 from capture.pipeline import Pipeline
 
 FixQtOpenCvPluginPath()
@@ -75,15 +73,8 @@ CENTER_RADIUS_PX = 4
 # What a click on the image view does - one mode is active at a time, since
 # a click alone can't otherwise disambiguate "add a segmentation point" from
 # "select something that's already there".
-#
-# Only the first two do anything here. Manual fiducial selection is
-# `HoughCircleCalibration`'s feature: `Calibration.ToggleSelection` returns
-# False by default and `ArucoCalibration` - the one this window builds -
-# does not override it, so the third mode is inert until some application
-# constructs a calibration that selects.
 _MODE_SEGMENT = "Add Segmentation Points (left = interior, right = exterior)"
 _MODE_SELECT_CONTOUR = "Select a Contour"
-_MODE_SELECT_FIDUCIAL = "Select a Fiducial"
 
 
 class SVGGui(QMainWindow):
@@ -93,14 +84,13 @@ class SVGGui(QMainWindow):
         self.setGeometry(100, 100, 1200, 800)
 
         self.original_image = None
-        self.processed_image = None
         self.object_contours = []
+        self.rectified_contours: dict[int, np.ndarray] = {}
 
         self.segmenter_stage = SegmenterStage(Segmenter(local_files_only=local_files_only))
         self.morphology_stage = MorphologyStage()
         self.calibration_stage = ArucoCalibrationStage()
         self.contour_selection_stage = ContourSelectionStage()
-        self.rectify = Rectify()
         self.svg_export_stage = SvgExportStage()
 
         self.pipeline = Pipeline()
@@ -146,10 +136,6 @@ class SVGGui(QMainWindow):
         self.load_btn = QPushButton("Load Image")
         self.load_btn.clicked.connect(self.load_image)
 
-        self.show_original_btn = QPushButton("Show Original")
-        self.show_original_btn.clicked.connect(self.show_original_image)
-        self.show_original_btn.setEnabled(False)
-
         self.export_btn = QPushButton("Export")
         self.export_btn.clicked.connect(lambda: self.pipeline.RunFrom("export"))
         self.export_btn.setEnabled(False)
@@ -161,13 +147,14 @@ class SVGGui(QMainWindow):
         self.contour_text_edit.setReadOnly(True)
 
         control_layout.addWidget(self.load_btn)
-        control_layout.addWidget(self.show_original_btn)
 
         # What a click on the image view does - see the _MODE_* constants.
-        control_layout.addWidget(QLabel("Click Mode:"))
-        self.interaction_mode_combo = QComboBox()
-        self.interaction_mode_combo.addItems([_MODE_SEGMENT, _MODE_SELECT_CONTOUR, _MODE_SELECT_FIDUCIAL])
-        control_layout.addWidget(self.interaction_mode_combo)
+        self.interaction_mode_combo = AddChoice(
+            control_layout,
+            "Click Mode:",
+            (_MODE_SEGMENT, _MODE_SELECT_CONTOUR),
+            _MODE_SEGMENT,
+        )
 
         # Each pipeline stage's CreateWidget returns its own titled
         # QGroupBox, so the control panel visually mirrors the stage graph
@@ -212,7 +199,7 @@ class SVGGui(QMainWindow):
         self.image_label.setStyleSheet("background-color: #2b2b2b;")
         # A QLabel holding a pixmap asks the layout for the pixmap's own
         # size, so without this the window grows the moment a photo is
-        # loaded and can never be made smaller again. `_to_pixmap` already
+        # loaded and can never be made smaller again. `BgrToPixmap` already
         # scales the image down to whatever room the label was given, so
         # the label needs no size of its own.
         self.image_label.setMinimumSize(1, 1)
@@ -227,8 +214,6 @@ class SVGGui(QMainWindow):
         if file_path:
             self.original_image = cv2.imread(file_path, cv2.IMREAD_COLOR)
             if self.original_image is not None:
-                self.processed_image = self.original_image.copy()
-                self.show_original_btn.setEnabled(True)
                 # Not exportable until something is selected - a new image
                 # invalidates whatever the last one had. update_rectified_contours
                 # turns this back on when there is something to write.
@@ -261,18 +246,10 @@ class SVGGui(QMainWindow):
         # undo a deliberate deselection.
         self.contour_selection_stage.contour_selection.SelectSoleContour(self.object_contours)
 
-    def show_original_image(self):
-        """Show the original image."""
-        if self.original_image is None:
-            return
-
-        self.processed_image = self.original_image.copy()
-        self.update_display()
-
     def image_clicked(self, ev: QMouseEvent | None):
         if ev is None:
             return
-        if self.processed_image is None:
+        if self.original_image is None:
             return
 
         mode = self.interaction_mode_combo.currentText()
@@ -281,9 +258,7 @@ class SVGGui(QMainWindow):
             self.segmenter_stage.OnClick(ev)
             return
 
-        # The other modes toggle something under the click; neither adds a
-        # segmentation point.
-        coords = WidgetToImageCoords(self.image_label, self.processed_image.shape, ev)
+        coords = WidgetToImageCoords(self.image_label, self.original_image.shape, ev)
         if coords is None:
             return
         img_x, img_y = coords
@@ -291,11 +266,6 @@ class SVGGui(QMainWindow):
         if mode == _MODE_SELECT_CONTOUR:
             if self.contour_selection_stage.contour_selection.ToggleSelection(img_x, img_y, self.object_contours):
                 self.pipeline.RunFrom("selection")
-            return
-
-        if mode == _MODE_SELECT_FIDUCIAL:
-            if self.calibration_stage.calibration.ToggleSelection(img_x, img_y):
-                self.pipeline.RunFrom("display")
             return
 
     def _in_image_pixels(self, screen_pixels: float, image: np.ndarray) -> int:
@@ -354,20 +324,11 @@ class SVGGui(QMainWindow):
             cv2.drawContours(image, [pca_box.corners], -1, (255, 0, 255), box_width)
             cv2.circle(image, tuple(pca_box.center.astype(np.int32)), center_radius, (255, 0, 255), -1)
 
-    def _to_pixmap(self, image: np.ndarray) -> QPixmap:
-        height, width, _channels = image.shape
-        q_image = QImage(image.tobytes(), width, height, 3 * width, QImage.Format_RGB888).rgbSwapped()
-        return QPixmap.fromImage(q_image).scaled(
-            self.image_label.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-
     def update_display(self):
-        if self.processed_image is None:
+        if self.original_image is None:
             return
 
-        display_image = self.processed_image.copy()
+        display_image = self.original_image.copy()
         overlay = display_image.copy()  # accumulates the selected-object fills, blended in below
 
         self._draw_click_markers(display_image)
@@ -377,7 +338,7 @@ class SVGGui(QMainWindow):
         alpha = 0.3  # how strongly a selected object's fill shows through
         display_image = cv2.addWeighted(display_image, 1 - alpha, overlay, alpha, 0)
 
-        self.image_label.setPixmap(self._to_pixmap(display_image))
+        self.image_label.setPixmap(BgrToPixmap(display_image, self.image_label.size()))
 
     def update_rectified_contours(self):
         """Recomputes real-world (mm) contours for the current selection
@@ -386,7 +347,7 @@ class SVGGui(QMainWindow):
         """
         contour_selection = self.contour_selection_stage.contour_selection
         if not contour_selection.selected or not contour_selection.simplified:
-            self.rectify.contours = {}
+            self.rectified_contours = {}
             self.contour_text_edit.clear()
             self.export_btn.setEnabled(False)
             return
@@ -398,13 +359,13 @@ class SVGGui(QMainWindow):
             # back to pixel space rather than blocking the preview entirely.
             transform = np.eye(3, dtype=np.float32)
 
-        self.rectify.Run(transform, contour_selection.simplified)
-        self._update_contour_text(contour_selection.selected, self.rectify.contours)
+        self.rectified_contours = RectifyContours(transform, contour_selection.simplified)
+        self._update_contour_text(contour_selection.selected, self.rectified_contours)
 
-        # Export writes `self.rectify.contours` and returns silently when
+        # Export writes `self.rectified_contours` and returns silently when
         # they are empty, which looked exactly like a broken button. Gate
         # it on the thing it actually needs instead.
-        self.export_btn.setEnabled(bool(self.rectify.contours))
+        self.export_btn.setEnabled(bool(self.rectified_contours))
 
     def _update_contour_text(self, selected_objects, contours):
         """Formats each selected object's transformed contour points into
@@ -439,7 +400,7 @@ class SVGGui(QMainWindow):
         text preview already happened automatically when the selection
         last changed (see update_rectified_contours).
         """
-        self.svg_export_stage.Run(self.rectify.contours)
+        self.svg_export_stage.Run(self.rectified_contours)
 
 
 def main():

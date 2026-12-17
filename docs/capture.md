@@ -7,11 +7,11 @@ this produces.
 
 ![the capture window, from an empty view to a millimetre-scale contour](media/capture.gif)
 
-The window is a chain of `capture.pipeline.Stage` objects, each owning its
-own parameters, its own group box in the control panel, and its own debug
-image. `Pipeline` wires them together and re-runs everything downstream of
-whatever changed, which is why nudging the closing radius redraws the
-contour without re-running SAM2.
+The window is a chain of stage objects (`capture/*_stage.py`), each owning
+its own parameters and its own group box in the control panel. `Pipeline`
+wires them together and re-runs everything downstream of whatever changed,
+which is why nudging the closing radius redraws the contour without
+re-running SAM2.
 
 ## The stages
 
@@ -102,9 +102,6 @@ so one mode is active at a time, from the *Click Mode* dropdown:
 - **Add Segmentation Points** (default) — left/right adds an
   interior/exterior point for SAM2.
 - **Select a Contour** — click a detected object to select or deselect it.
-- **Select a Fiducial** — toggle a calibration fiducial by hand, for
-  calibration strategies that support it. Not the default ArUco one, which
-  matches markers by ID.
 
 ## Annotations are sized in screen pixels
 

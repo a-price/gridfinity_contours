@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QLabel
 from capture.segmenter import SegmenterParameters
 from capture.segmenter_stage import SegmenterStage, _KeepClickedComponents
 
-IMAGE_PATH = os.path.join(os.path.dirname(__file__), "..", "IMG_SPOON.JPG")
+IMAGE_PATH = os.path.join(os.path.dirname(__file__), "..", "test_data", "IMG_SPOON.JPG")
 
 SPOON_POINT_A = (3550, 1550)  # bowl
 BACKGROUND_POINT = (900, 2700)  # dark cloth
@@ -139,13 +139,23 @@ def test_run_uses_configured_mask_hypothesis_index(qapp, spoon_image):
     stage.AttachToImageWidget(widget, spoon_image.shape, on_change=lambda: None)
     stage.OnClick(_click(*SPOON_POINT_A, Qt.MouseButton.LeftButton))
 
+    stage.Run(spoon_image)
+    assert stage.mask is not None and stage.mask.any()
+
+    # FakeSegmenter only fills hypothesis 0 with True - switching to hypothesis 1
+    # should come back empty without re-running Segment().
     fake.parameters.mask_hypothesis_index = 1
     stage.Run(spoon_image)
+    assert stage.mask is not None and not stage.mask.any()
+    assert len(fake.calls) == 1, "switching hypothesis should not re-run Segment()"
 
-    # FakeSegmenter only fills hypothesis 0 with True - picking hypothesis 1
-    # should come back empty, proving the index was actually used.
-    assert stage.mask is not None
-    assert not stage.mask.any()
+    # A new click or a different image must invalidate the cached hypotheses.
+    stage.OnClick(_click(*BACKGROUND_POINT, Qt.MouseButton.RightButton))
+    stage.Run(spoon_image)
+    assert len(fake.calls) == 2
+
+    stage.Run(np.zeros_like(spoon_image))
+    assert len(fake.calls) == 3
 
 
 def test_run_clamps_mask_hypothesis_index_to_available_range(qapp, spoon_image):

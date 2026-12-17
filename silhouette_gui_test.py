@@ -1,6 +1,6 @@
 """Integration tests that exercise the pipeline stages against a real photo.
 
-Uses IMG_SPOON.JPG (checked into the repo): a spoon on a dark cloth next to a
+Uses test_data/IMG_SPOON.JPG (checked into the repo): a spoon on a dark cloth next to a
 ruler card. Click coordinates below were sampled from that image, not guessed.
 """
 
@@ -21,9 +21,9 @@ from PyQt5.QtWidgets import QLabel
 from qt_utils.click_recorder import ClickRecorder, ClickRecorderParameters
 from capture.morphology import Morphology
 from capture.segmenter import Segmenter
-from silhouette_gui import _MODE_SELECT_CONTOUR, _MODE_SELECT_FIDUCIAL, SVGGui
+from silhouette_gui import _MODE_SELECT_CONTOUR, SVGGui
 
-IMAGE_PATH = os.path.join(os.path.dirname(__file__), "IMG_SPOON.JPG")
+IMAGE_PATH = os.path.join(os.path.dirname(__file__), "test_data", "IMG_SPOON.JPG")
 
 # Points on the spoon body (positive) and off it (negative), in original
 # image coordinates. Found via connected-component analysis of the same
@@ -250,23 +250,12 @@ def test_full_app_click_flow(gui, tmp_path):
     # update_rectified_contours() falls back to an identity transform
     # rather than failing.
     assert gui.calibration_stage.calibration.detected_corners == {}
-    assert target_index in gui.rectify.contours
+    assert target_index in gui.rectified_contours
     assert np.allclose(
-        gui.rectify.contours[target_index],
+        gui.rectified_contours[target_index],
         np.squeeze(contour_selection.simplified[target_index]),
     )
     assert f"Object {target_index}" in gui.contour_text_edit.toPlainText()
-
-    # Fiducial-select mode: the active calibration is ArucoCalibration,
-    # which auto-matches markers by ID and doesn't override
-    # ToggleSelection - a click in this mode should be a safe no-op, not
-    # crash and not touch the segmentation points or contour selection
-    # made above.
-    gui.interaction_mode_combo.setCurrentText(_MODE_SELECT_FIDUCIAL)
-    _click_gui(gui, *BACKGROUND_POINT, Qt.MouseButton.LeftButton)
-    assert len(gui.segmenter_stage.click_recorder.image_points) == 3
-    assert contour_selection.selected == {target_index}
-    gui.interaction_mode_combo.setCurrentText(_MODE_SELECT_CONTOUR)
 
     # Export just writes the already-rectified contours out to an SVG file
     # (plus a same-scale PDF sibling, for printing without SVG unit gotchas).

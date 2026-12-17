@@ -46,7 +46,7 @@ Seven packages, plus the entry points at the repository root.
 | --- | --- |
 | `capture/` | photo to contour: five algorithms, the five stages that configure them, and the `Pipeline` that sequences them |
 | `layout/` | arrangement, grouping and drawer assignment — the top three levels above |
-| `panels/` | the controls behind each planner window, one per window |
+| `panels/` | the controls behind each planner window, plus the groups they share |
 | `export/` | the file formats this project writes: SVG, PDF, JSON, GIF |
 | `geometry/` | shape math with no project concepts in it |
 | `qt_utils/` | Qt helpers that know nothing about contours or bins |
