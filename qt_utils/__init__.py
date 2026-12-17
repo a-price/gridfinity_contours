@@ -1,6 +1,6 @@
 """Qt helpers with no knowledge of this project in them.
 
-    widgets          labeled slider, spin box, combo box, group box
+    widgets          labeled slider, spin box, combo box, check box, group box, pixmap helper
     click_recorder   clicks on a displayed image, in the image's own pixels
     window_capture   a window as an array, once it has stopped changing
     headless         the environment Qt needs to run with no display

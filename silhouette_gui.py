@@ -35,10 +35,9 @@ from PyQt5.QtWidgets import (
     QLabel,
     QWidget,
     QTextEdit,
-    QComboBox,
 )
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QImage, QPixmap, QMouseEvent
+from PyQt5.QtGui import QMouseEvent
 
 from qt_utils.click_recorder import ImagePixelsPerScreenPixel, WidgetToImageCoords
 from capture.segmenter import Segmenter
@@ -50,7 +49,7 @@ from capture.contour_extraction import FindContours
 from capture.contour_selection_stage import ContourSelectionStage
 from capture.rectify import RectifyContours
 from capture.svg_export_stage import SvgExportStage
-from qt_utils.widgets import FixQtOpenCvPluginPath
+from qt_utils.widgets import AddChoice, BgrToPixmap, FixQtOpenCvPluginPath
 from capture.pipeline import Pipeline
 
 FixQtOpenCvPluginPath()
@@ -150,10 +149,12 @@ class SVGGui(QMainWindow):
         control_layout.addWidget(self.load_btn)
 
         # What a click on the image view does - see the _MODE_* constants.
-        control_layout.addWidget(QLabel("Click Mode:"))
-        self.interaction_mode_combo = QComboBox()
-        self.interaction_mode_combo.addItems([_MODE_SEGMENT, _MODE_SELECT_CONTOUR])
-        control_layout.addWidget(self.interaction_mode_combo)
+        self.interaction_mode_combo = AddChoice(
+            control_layout,
+            "Click Mode:",
+            (_MODE_SEGMENT, _MODE_SELECT_CONTOUR),
+            _MODE_SEGMENT,
+        )
 
         # Each pipeline stage's CreateWidget returns its own titled
         # QGroupBox, so the control panel visually mirrors the stage graph
@@ -198,7 +199,7 @@ class SVGGui(QMainWindow):
         self.image_label.setStyleSheet("background-color: #2b2b2b;")
         # A QLabel holding a pixmap asks the layout for the pixmap's own
         # size, so without this the window grows the moment a photo is
-        # loaded and can never be made smaller again. `_to_pixmap` already
+        # loaded and can never be made smaller again. `BgrToPixmap` already
         # scales the image down to whatever room the label was given, so
         # the label needs no size of its own.
         self.image_label.setMinimumSize(1, 1)
@@ -323,15 +324,6 @@ class SVGGui(QMainWindow):
             cv2.drawContours(image, [pca_box.corners], -1, (255, 0, 255), box_width)
             cv2.circle(image, tuple(pca_box.center.astype(np.int32)), center_radius, (255, 0, 255), -1)
 
-    def _to_pixmap(self, image: np.ndarray) -> QPixmap:
-        height, width, _channels = image.shape
-        q_image = QImage(image.tobytes(), width, height, 3 * width, QImage.Format_RGB888).rgbSwapped()
-        return QPixmap.fromImage(q_image).scaled(
-            self.image_label.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-
     def update_display(self):
         if self.original_image is None:
             return
@@ -346,7 +338,7 @@ class SVGGui(QMainWindow):
         alpha = 0.3  # how strongly a selected object's fill shows through
         display_image = cv2.addWeighted(display_image, 1 - alpha, overlay, alpha, 0)
 
-        self.image_label.setPixmap(self._to_pixmap(display_image))
+        self.image_label.setPixmap(BgrToPixmap(display_image, self.image_label.size()))
 
     def update_rectified_contours(self):
         """Recomputes real-world (mm) contours for the current selection

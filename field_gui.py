@@ -23,28 +23,24 @@ import sys
 
 import numpy as np
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QImage, QMouseEvent, QPixmap
+from PyQt5.QtGui import QMouseEvent, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QComboBox,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from qt_utils.click_recorder import WidgetToImageCoords
-from qt_utils.widgets import CreateGroupBox, FixQtOpenCvPluginPath
+from panels.controls import ContourSourceGroup
 from panels.field_panel import FieldPanel
-from layout.loading import ReadContours
+from qt_utils.click_recorder import WidgetToImageCoords
+from qt_utils.widgets import BgrToPixmap, FixQtOpenCvPluginPath
 
 FixQtOpenCvPluginPath()
-
-CONTOUR_FILE_FILTER = "Contours (*.json *.svg);;Contour dumps (*.json);;SVG files (*.svg)"
 
 
 class FieldGui(QMainWindow):
@@ -55,8 +51,6 @@ class FieldGui(QMainWindow):
         self.setWindowTitle("Distance Field")
         self.setGeometry(100, 100, 1100, 700)
 
-        self.contours: dict[int, np.ndarray] = {}
-        self.sources: list[str] = []
         self.field_panel = FieldPanel()
 
         # The rendered image's shape, which the readout needs to undo the
@@ -65,6 +59,10 @@ class FieldGui(QMainWindow):
         self._image_shape: tuple = (0, 0, 3)
 
         self.init_ui()
+
+    @property
+    def contours(self) -> dict[int, np.ndarray]:
+        return self.source_group.contours
 
     def init_ui(self) -> None:
         main_widget = QWidget()
@@ -75,7 +73,18 @@ class FieldGui(QMainWindow):
         control_layout = QVBoxLayout(control_panel)
         control_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        control_layout.addWidget(self._CreateSourceWidget())
+        # Which contour is on screen is a property of what is loaded, so
+        # it lives here beside the file list rather than in the panel's
+        # own controls - the panel decides how a field is built and drawn,
+        # not which one.
+        self.contour_box = QComboBox()
+        self.contour_box.currentIndexChanged.connect(self.select_contour)
+        self.source_group = ContourSourceGroup(
+            on_load=self._OnContoursLoaded,
+            on_clear=self._OnContoursCleared,
+            extra_widget=self.contour_box,
+        )
+        control_layout.addWidget(self.source_group)
         control_layout.addWidget(self.field_panel.CreateWidget(on_change=self.update_display))
         control_layout.addStretch(1)
 
@@ -114,68 +123,19 @@ class FieldGui(QMainWindow):
 
         self.update_display()
 
-    def _CreateSourceWidget(self) -> QWidget:
-        widget, layout = CreateGroupBox("Contours")
-
-        add_button = QPushButton("Add Contour Files...")
-        add_button.clicked.connect(self.browse_for_contours)
-        layout.addWidget(add_button)
-
-        clear_button = QPushButton("Clear")
-        clear_button.clicked.connect(self.clear_contours)
-        layout.addWidget(clear_button)
-
-        # Which contour is on screen is a property of what is loaded, so
-        # it lives here beside the file list rather than in the panel's
-        # own controls - the panel decides how a field is built and drawn,
-        # not which one.
-        self.contour_box = QComboBox()
-        self.contour_box.currentIndexChanged.connect(self.select_contour)
-        layout.addWidget(self.contour_box)
-
-        self.source_label = QLabel()
-        self.source_label.setWordWrap(True)
-        layout.addWidget(self.source_label)
-        self._UpdateSourceLabel()
-
-        return widget
-
     # ------------------------------------------------------------- loading
 
     def load_contours(self, paths: list[str]) -> None:
-        """Add every contour in `paths` to what is already loaded.
+        """Add every contour in `paths` to what is already loaded."""
+        self.source_group.Load(paths)
 
-        Additive, like `layout_gui`: contours arrive a capture session at
-        a time, and comparing one session's field against another's is a
-        reason this window exists.
-        """
-        if not paths:
-            return
-
-        try:
-            loaded = ReadContours(paths)
-        except (OSError, ValueError) as error:
-            self.source_label.setText(f"Could not load: {error}")
-            return
-
-        for points in loaded.values():
-            self.contours[len(self.contours)] = points
-        self.sources.extend(paths)
-
+    def _OnContoursLoaded(self) -> None:
         self._RepopulateContourBox()
-        self._UpdateSourceLabel()
         self.refresh()
 
-    def browse_for_contours(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add Contour Files", "", CONTOUR_FILE_FILTER)
-        self.load_contours(list(paths))
-
-    def clear_contours(self) -> None:
-        self.contours = {}
-        self.sources = []
+    def _OnContoursCleared(self) -> None:
         self.field_panel.Clear()
         self._RepopulateContourBox()
-        self._UpdateSourceLabel()
         self.refresh()
 
     def _RepopulateContourBox(self) -> None:
@@ -193,13 +153,6 @@ class FieldGui(QMainWindow):
         if previous in self.contours:
             self.contour_box.setCurrentIndex(self.contour_box.findData(previous))
         self.contour_box.blockSignals(False)
-
-    def _UpdateSourceLabel(self) -> None:
-        if not self.contours:
-            self.source_label.setText("No contours loaded.")
-            return
-        names = ", ".join(os.path.basename(path) for path in self.sources)
-        self.source_label.setText(f"{len(self.contours)} contours from {len(self.sources)} file(s):\n{names}")
 
     def select_contour(self, index: int) -> None:
         self.field_panel.Select(self.contour_box.itemData(index))
@@ -223,9 +176,7 @@ class FieldGui(QMainWindow):
             return
 
         self._image_shape = image.shape
-        height, width, _ = image.shape
-        q_image = QImage(image.tobytes(), width, height, 3 * width, QImage.Format_RGB888).rgbSwapped()
-        self.image_label.setPixmap(QPixmap.fromImage(q_image))
+        self.image_label.setPixmap(BgrToPixmap(image))
 
     def image_hovered(self, ev: QMouseEvent | None) -> None:
         """Report what the field reads under the pointer."""

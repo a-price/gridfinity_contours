@@ -1,9 +1,9 @@
-from typing import Callable
+from typing import Callable, Literal
 
-from PyQt5.QtWidgets import QCheckBox, QComboBox, QLabel, QWidget
+from PyQt5.QtWidgets import QWidget
 
 from capture.morphology import Morphology
-from qt_utils.widgets import CreateGroupBox, CreateSlider
+from qt_utils.widgets import AddCheckBox, AddChoice, AddSlider, CreateGroupBox
 
 # The checkbox and combo captions, named here rather than written inline,
 # so anything that has to *find* one of these controls - a test, or the
@@ -32,62 +32,54 @@ class MorphologyStage:
     def CreateWidget(self, on_change: Callable[[], None]) -> QWidget:
         widget, layout = CreateGroupBox("Mask Cleanup")
 
-        def apply_closing_radius(value):
+        def apply_closing_radius(value: int) -> None:
             self.morphology.parameters.closing_radius = value
             on_change()
 
-        closing_slider = CreateSlider(
+        AddSlider(
+            layout,
             "Closing Radius (px):",
             0,
             50,
             self.morphology.parameters.closing_radius,
             apply_closing_radius,
         )
-        layout.addLayout(closing_slider["layout"])
 
-        def apply_area(value):
+        def apply_area(value: int) -> None:
             self.morphology.parameters.area = value
             on_change()
 
-        area_slider = CreateSlider(
+        AddSlider(
+            layout,
             "Cleanup Min Area (px):",
             1,
             20000,
             self.morphology.parameters.area,
             apply_area,
         )
-        layout.addLayout(area_slider["layout"])
 
-        lateral_checkbox = QCheckBox(LATERAL_LABEL)
-        lateral_checkbox.setChecked(self.morphology.parameters.symmetrize_lateral)
-
-        def apply_lateral(checked):
+        def apply_lateral(checked: bool) -> None:
             self.morphology.parameters.symmetrize_lateral = checked
             on_change()
 
-        lateral_checkbox.toggled.connect(apply_lateral)
-        layout.addWidget(lateral_checkbox)
+        AddCheckBox(layout, LATERAL_LABEL, self.morphology.parameters.symmetrize_lateral, apply_lateral)
 
-        longitudinal_checkbox = QCheckBox(LONGITUDINAL_LABEL)
-        longitudinal_checkbox.setChecked(self.morphology.parameters.symmetrize_longitudinal)
-
-        def apply_longitudinal(checked):
+        def apply_longitudinal(checked: bool) -> None:
             self.morphology.parameters.symmetrize_longitudinal = checked
             on_change()
 
-        longitudinal_checkbox.toggled.connect(apply_longitudinal)
-        layout.addWidget(longitudinal_checkbox)
+        AddCheckBox(
+            layout,
+            LONGITUDINAL_LABEL,
+            self.morphology.parameters.symmetrize_longitudinal,
+            apply_longitudinal,
+        )
 
-        layout.addWidget(QLabel(COMBINE_LABEL))
-        combine_combo = QComboBox()
-        combine_combo.addItems(["and", "or"])
-        combine_combo.setCurrentText(self.morphology.parameters.symmetry_combine)
-
-        def apply_combine(text):
+        def apply_combine(text: Literal["and", "or"]) -> None:
             self.morphology.parameters.symmetry_combine = text
             on_change()
 
-        combine_combo.currentTextChanged.connect(apply_combine)
-        layout.addWidget(combine_combo)
+        options: tuple[Literal["and", "or"], ...] = ("and", "or")
+        AddChoice(layout, COMBINE_LABEL, options, self.morphology.parameters.symmetry_combine, apply_combine)
 
         return widget

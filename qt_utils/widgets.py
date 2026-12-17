@@ -1,23 +1,27 @@
-"""Labeled controls, built the same way everywhere.
+"""Labeled controls and image helpers, built the same way everywhere.
 
-Three of these exist because a Qt control's *natural* signal is the wrong
-one to act on. A slider passes through every value on the way to the one
-meant, and a spin box can be read half-typed - so both hold their callback
-until the edit settles. A combo box has no intermediate state, so it
-reports immediately. Getting that wrong does not look like a bug; it looks
-like the application being slow, because every intermediate value re-runs
-whatever the control drives.
+Three of the controls exist because a Qt widget's *natural* signal is the
+wrong one to act on. A slider passes through every value on the way to the
+one meant, and a spin box can be read half-typed - so both hold their
+callback until the edit settles. A combo box and a check box have no
+intermediate state, so both report immediately. Getting that wrong does not
+look like a bug; it looks like the application being slow, because every
+intermediate value re-runs whatever the control drives.
 
-Each returns a dict rather than a widget: callers need the layout to add,
-and the control itself to read or wire, and a QWidget wrapper around a
-two-item layout would just be unwrapped again at every call site.
+Each `Add*` helper attaches directly to a parent layout and returns the
+concrete Qt widget, so callers stay statically typed without unwrapping a
+wrapper widget or an untyped dictionary.
 """
 
 import os
-from typing import Callable, Sequence
+from typing import Callable, Sequence, cast
 
-from PyQt5.QtCore import Qt, QLibraryInfo
+import numpy as np
+from PyQt5.QtCore import QLibraryInfo, QSize, Qt
+from PyQt5.QtGui import QImage, QPixmap
 from PyQt5.QtWidgets import (
+    QBoxLayout,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QGroupBox,
@@ -55,25 +59,26 @@ def CreateGroupBox(title: str) -> tuple[QGroupBox, QVBoxLayout]:
     return group, layout
 
 
-def CreateSlider(
+def AddSlider(
+    layout: QBoxLayout,
     label_text: str,
     min_val: int,
     max_val: int,
     default_val: int,
     on_settle: Callable[[int], None] | None = None,
-) -> dict:
-    """A labeled slider whose label tracks every tick, but which only calls
-    `on_settle` when the user releases it, not on every intermediate drag
-    tick.
+) -> QSlider:
+    """Attach a labeled horizontal slider to `layout` and return it.
+
+    The label tracks every tick, while `on_settle` fires only when the user
+    releases the slider rather than on every intermediate drag tick.
     """
-    layout = QVBoxLayout()
     label = QLabel(f"{label_text} {default_val}")
     slider = QSlider(Qt.Orientation.Horizontal)
     slider.setMinimum(min_val)
     slider.setMaximum(max_val)
     slider.setValue(default_val)
 
-    def update_label(value):
+    def update_label(value: int) -> None:
         label.setText(f"{label_text} {value}")
 
     slider.valueChanged.connect(update_label)
@@ -82,11 +87,11 @@ def CreateSlider(
 
     layout.addWidget(label)
     layout.addWidget(slider)
+    return slider
 
-    return {"layout": layout, "slider": slider, "label": label}
 
-
-def CreateSpinBox(
+def AddSpinBox(
+    layout: QBoxLayout,
     label_text: str,
     min_val: float,
     max_val: float,
@@ -94,11 +99,12 @@ def CreateSpinBox(
     on_settle: Callable[[float], None] | None = None,
     decimals: int = 2,
     suffix: str = "",
-) -> dict:
-    """A labeled double spin box that calls `on_settle` when editing
-    finishes (Enter pressed or focus lost), not on every keystroke.
+) -> QDoubleSpinBox:
+    """Attach a labeled double spin box to `layout` and return it.
+
+    Calls `on_settle` when editing finishes (Enter pressed or focus lost),
+    not on every keystroke.
     """
-    layout = QVBoxLayout()
     label = QLabel(label_text)
     spin_box = QDoubleSpinBox()
     spin_box.setRange(min_val, max_val)
@@ -112,43 +118,88 @@ def CreateSpinBox(
 
     layout.addWidget(label)
     layout.addWidget(spin_box)
+    return spin_box
 
-    return {"layout": layout, "spin_box": spin_box, "label": label}
 
-
-def CreateChoice(
+def AddChoice[T: str](
+    layout: QBoxLayout,
     label_text: str,
-    options: Sequence[str],
-    default: str,
-    on_change: Callable[[str], None] | None = None,
-) -> dict:
-    """A labeled combo box over a fixed set of strings, reporting the one
-    chosen.
+    options: Sequence[T],
+    default: T,
+    on_change: Callable[[T], None] | None = None,
+) -> QComboBox:
+    """Attach a labeled combo box over a fixed set of strings to `layout`
+    and return it.
 
-    No settling to wait for, unlike the two above. A slider passes through
-    every value on the way to the one meant and a spin box can be typed
-    into half-finished, so both hold their callback until the user is done;
-    a combo box has no intermediate state to suppress - a selection is
-    already the answer.
+    No settling to wait for, unlike sliders and spin boxes: a combo box has
+    no intermediate state to suppress, so a selection is already the answer.
 
     `default` must be one of `options`. A value that is not there would
     otherwise select nothing, and the box would read as the first option
     while the parameter it edits still held something else - a control
     silently disagreeing with the thing it controls.
     """
-    if default not in options:
-        raise ValueError(f"default {default!r} is not one of {list(options)}")
+    option_list = list(options)
+    if default not in option_list:
+        raise ValueError(f"default {default!r} is not one of {option_list}")
 
-    layout = QVBoxLayout()
     label = QLabel(label_text)
     combo = QComboBox()
-    combo.addItems(list(options))
-    combo.setCurrentIndex(list(options).index(default))
+    combo.addItems(option_list)
+    combo.setCurrentIndex(option_list.index(default))
 
     if on_change is not None:
-        combo.currentTextChanged.connect(on_change)
+        combo.currentTextChanged.connect(lambda text: on_change(cast(T, text)))
 
     layout.addWidget(label)
     layout.addWidget(combo)
+    return combo
 
-    return {"layout": layout, "combo": combo, "label": label}
+
+def AddCheckBox(
+    layout: QBoxLayout,
+    label_text: str,
+    default: bool = False,
+    on_change: Callable[[bool], None] | None = None,
+) -> QCheckBox:
+    """Attach a check box to `layout` and return it.
+
+    Sets `default` before connecting `on_change`, so initial construction
+    never triggers a spurious change callback.
+    """
+    checkbox = QCheckBox(label_text)
+    checkbox.setChecked(default)
+    if on_change is not None:
+        checkbox.toggled.connect(on_change)
+    layout.addWidget(checkbox)
+    return checkbox
+
+
+def BgrToPixmap(image: np.ndarray, target_size: QSize | None = None) -> QPixmap:
+    """Convert an `(H, W, 3)` uint8 BGR array to a `QPixmap`, optionally
+    scaled smoothly to fit inside `target_size` while preserving aspect ratio.
+
+    Copies into a contiguous RGB `bytes` buffer held alive across
+    `QPixmap.fromImage`, so the returned pixmap owns its pixels completely
+    and does not alias `image` (or a temporary buffer).
+    """
+    if image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError(f"expected a 3-channel BGR image, got shape {image.shape}")
+    if image.dtype != np.uint8:
+        raise ValueError(f"expected uint8 BGR image, got dtype {image.dtype}")
+
+    height, width, _ = image.shape
+    if height == 0 or width == 0:
+        return QPixmap()
+
+    data = image[:, :, ::-1].tobytes()
+    q_image = QImage(data, width, height, 3 * width, QImage.Format.Format_RGB888)
+    pixmap = QPixmap.fromImage(q_image)
+
+    if target_size is not None and not target_size.isEmpty():
+        pixmap = pixmap.scaled(
+            target_size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    return pixmap

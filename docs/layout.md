@@ -567,6 +567,7 @@ layout/session.py              saving floorplans and drawer lists, and resuming
 layout/verify.py               independent checks, no code shared with above
 layout/*_test.py               one test module per source module
 demos/render_demo.py           one committed still per drawing path
+panels/controls.py             shared parameter controls and contour source group
 panels/layout_panel.py         the packing window's controls
 panels/field_panel.py          the same, for the field viewer
 panels/floorplan_panel.py      the same, for the whole-library floorplan

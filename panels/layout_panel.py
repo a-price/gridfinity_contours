@@ -12,14 +12,15 @@ from typing import Callable
 import numpy as np
 from PyQt5.QtWidgets import QLabel, QPushButton, QWidget
 
-from qt_utils.widgets import CreateChoice, CreateGroupBox, CreateSpinBox
 from layout.loading import BuildParts
 from layout.packer import Pack, PackResult, Progress
-from layout.parameters import ROTATIONS, LayoutParameters
+from layout.parameters import LayoutParameters
 from layout.part import Part
 from layout.preview import WriteLayoutPdf, WriteLayoutSvg
 from layout.render import DEFAULT_PIXELS_PER_MM, RenderLayout
 from layout.solid import WriteScad
+from panels.controls import AddLayoutParameters
+from qt_utils.widgets import CreateGroupBox
 
 # What `Export` writes, in the order it writes them. Named here because a
 # caller offering a filename has to strip exactly what gets appended, and
@@ -164,71 +165,7 @@ class LayoutPanel:
     def CreateWidget(self, on_change: Callable[[], None], on_cancel: Callable[[], None] | None = None) -> QWidget:
         widget, layout = CreateGroupBox("Layout")
 
-        clearances = QLabel()
-
-        def show_clearances() -> None:
-            clearances.setText(
-                f"→ pockets cut {self.parameters.pocket_offset:.2f}mm oversize, then "
-                f"{self.parameters.c_pair:.2f}mm dividers and {self.parameters.c_wall:.2f}mm walls"
-            )
-
-        # The offset no longer drives the clearances - it grows the pocket
-        # itself, and what is left between two pockets is divider. Still
-        # worth showing all three together: the offset is the number a
-        # user turns, and the two it now sits *alongside* rather than
-        # feeding are what decide whether the result prints.
-        def apply_offset(value: float) -> None:
-            self.parameters.pocket_offset = value
-            show_clearances()
-
-        offset = CreateSpinBox(
-            "Pocket Offset (how much larger than the object):",
-            0.0,
-            10.0,
-            self.parameters.pocket_offset,
-            apply_offset,
-            suffix=" mm",
-        )
-        layout.addLayout(offset["layout"])
-        show_clearances()
-        layout.addWidget(clearances)
-
-        def apply_max_grid(value: float) -> None:
-            self.parameters.max_grid = int(value)
-
-        max_grid = CreateSpinBox(
-            "Max Grid Size (cells per side):",
-            1,
-            12,
-            self.parameters.max_grid,
-            apply_max_grid,
-            decimals=0,
-        )
-        layout.addLayout(max_grid["layout"])
-
-        def apply_rotation(value: str) -> None:
-            self.parameters.rotation = value
-
-        rotation = CreateChoice(
-            "Rotation (how freely parts may turn in a bin):",
-            ROTATIONS,
-            self.parameters.rotation,
-            apply_rotation,
-        )
-        layout.addLayout(rotation["layout"])
-
-        def apply_seed(value: float) -> None:
-            self.parameters.seed = int(value)
-
-        seed = CreateSpinBox(
-            "Seed (a different one is a different attempt):",
-            0,
-            9999,
-            self.parameters.seed,
-            apply_seed,
-            decimals=0,
-        )
-        layout.addLayout(seed["layout"])
+        AddLayoutParameters(layout, lambda: self.parameters, max_grid_label="Max Grid Size (cells per side):")
 
         # The only thing that triggers a pack. Parameter edits deliberately
         # do not call on_change - see the module docstring.

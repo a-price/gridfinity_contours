@@ -1,5 +1,6 @@
 """The control panel behind each planner window.
 
+    controls          shared parameter controls and contour source group
     layout_panel      pack a set of contours into one bin
     floorplan_panel   group a whole library into bins, and bins into drawers
     field_panel       show one contour's distance field

@@ -6,7 +6,7 @@ from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QLabel, QWidget
 
 from qt_utils.click_recorder import ClickRecorder, ClickRecorderParameters
-from qt_utils.widgets import CreateGroupBox, CreateSlider
+from qt_utils.widgets import AddSlider, CreateGroupBox
 from capture.segmenter import Segmenter, SegmenterLike
 
 # SAM2's processor typically ranks 3 mask hypotheses per click set (0 =
@@ -116,31 +116,31 @@ class SegmenterStage:
     def CreateWidget(self, on_change: Callable[[], None]) -> QWidget:
         widget, layout = CreateGroupBox("Segmentation")
 
-        def apply_erase_radius(value):
+        def apply_erase_radius(value: int) -> None:
             # Only affects future middle-clicks, not the current mask - no
             # need to rerun the pipeline.
             self.click_recorder_parameters.erase_radius = value
 
-        erase_slider = CreateSlider(
+        AddSlider(
+            layout,
             "Click Erase Radius (px):",
             1,
             50,
             int(self.click_recorder_parameters.erase_radius),
             apply_erase_radius,
         )
-        layout.addLayout(erase_slider["layout"])
 
-        def apply_mask_hypothesis(value):
+        def apply_mask_hypothesis(value: int) -> None:
             self.segmenter.parameters.mask_hypothesis_index = value
             on_change()
 
-        hypothesis_slider = CreateSlider(
+        AddSlider(
+            layout,
             "SAM Mask Hypothesis:",
             0,
             _MAX_MASK_HYPOTHESIS_INDEX,
             self.segmenter.parameters.mask_hypothesis_index,
             apply_mask_hypothesis,
         )
-        layout.addLayout(hypothesis_slider["layout"])
 
         return widget

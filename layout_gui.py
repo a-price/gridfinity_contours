@@ -16,12 +16,13 @@ that workflow is not understood well enough yet to design for.
 """
 
 import argparse
+import logging
 import os
 import sys
 
 import numpy as np
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtGui import QCloseEvent, QImage, QPixmap
+from PyQt5.QtCore import QObject, Qt, QThread, pyqtSignal
+from PyQt5.QtGui import QCloseEvent, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -34,13 +35,11 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from qt_utils.widgets import CreateGroupBox, FixQtOpenCvPluginPath
-from layout.loading import ReadContours
+from panels.controls import ContourSourceGroup
 from panels.layout_panel import EXPORT_EXTENSIONS, LayoutPanel
+from qt_utils.widgets import BgrToPixmap, CreateGroupBox, FixQtOpenCvPluginPath
 
 FixQtOpenCvPluginPath()
-
-CONTOUR_FILE_FILTER = "Contours (*.json *.svg);;Contour dumps (*.json);;SVG files (*.svg)"
 
 
 class PackWorker(QThread):
@@ -50,17 +49,17 @@ class PackWorker(QThread):
     pumping re-enters every widget mid-computation, so the panel has to be
     disabled to stay safe, and the window still cannot repaint or resize.
     The packer touches no Qt and shares nothing but the panel it was handed,
-    which the main thread agrees not to read until `packed` arrives.
+    which the main thread agrees not to read until `finished` arrives.
     """
 
     progressed = pyqtSignal(object)  # packer.Progress
-    packed = pyqtSignal()
 
-    def __init__(self, panel: LayoutPanel, contours: dict[int, np.ndarray]) -> None:
-        super().__init__()
+    def __init__(self, panel: LayoutPanel, contours: dict[int, np.ndarray], parent: QObject | None = None) -> None:
+        super().__init__(parent)
         self._panel = panel
         self._contours = contours
         self._cancelled = False
+        self.error: Exception | None = None
 
     def Cancel(self) -> None:
         """Ask the search to stop at its next restart.
@@ -72,8 +71,11 @@ class PackWorker(QThread):
         self._cancelled = True
 
     def run(self) -> None:
-        self._panel.Run(self._contours, progress=self.progressed.emit, cancelled=lambda: self._cancelled)
-        self.packed.emit()
+        try:
+            self._panel.Run(self._contours, progress=self.progressed.emit, cancelled=lambda: self._cancelled)
+        except Exception as error:
+            logging.exception("PackWorker task failed")
+            self.error = error
 
 
 class LayoutGui(QMainWindow):
@@ -86,8 +88,6 @@ class LayoutGui(QMainWindow):
         self.setWindowTitle("Gridfinity Layout")
         self.setGeometry(100, 100, 1100, 700)
 
-        self.contours: dict[int, np.ndarray] = {}
-        self.sources: list[str] = []
         self.layout_panel = LayoutPanel()
 
         # No `Pipeline` here, unlike the capture window. Its stages run
@@ -98,6 +98,10 @@ class LayoutGui(QMainWindow):
         self._worker: PackWorker | None = None
 
         self.init_ui()
+
+    @property
+    def contours(self) -> dict[int, np.ndarray]:
+        return self.source_group.contours
 
     def init_ui(self) -> None:
         main_widget = QWidget()
@@ -111,7 +115,10 @@ class LayoutGui(QMainWindow):
         # Held so a running pack can freeze the things that would change
         # what it is packing, or export a result that does not exist yet.
         # The Layout box itself stays live - that is where Cancel is.
-        self.source_group = self._CreateSourceWidget()
+        self.source_group = ContourSourceGroup(
+            on_load=self._OnContoursChanged,
+            on_clear=self._OnContoursChanged,
+        )
         control_layout.addWidget(self.source_group)
 
         # Packing runs on the Pack button inside this group box, never on a
@@ -125,27 +132,14 @@ class LayoutGui(QMainWindow):
         self.image_label = QLabel()
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setStyleSheet("background-color: #2b2b2b;")
+        # A QLabel holding a pixmap asks for the pixmap's own size, which
+        # would keep the window from shrinking once a layout is drawn.
+        # `update_display` scales to whatever room it is given, so it needs
+        # none of its own.
+        self.image_label.setMinimumSize(1, 1)
 
         layout.addWidget(control_panel, stretch=1)
         layout.addWidget(self.image_label, stretch=3)
-
-    def _CreateSourceWidget(self) -> QWidget:
-        widget, layout = CreateGroupBox("Contours")
-
-        add_button = QPushButton("Add Contour Files...")
-        add_button.clicked.connect(self.browse_for_contours)
-        layout.addWidget(add_button)
-
-        clear_button = QPushButton("Clear")
-        clear_button.clicked.connect(self.clear_contours)
-        layout.addWidget(clear_button)
-
-        self.source_label = QLabel()
-        self.source_label.setWordWrap(True)
-        layout.addWidget(self.source_label)
-        self._UpdateSourceLabel()
-
-        return widget
 
     def _CreateExportWidget(self) -> QWidget:
         widget, layout = CreateGroupBox("Export")
@@ -174,46 +168,13 @@ class LayoutGui(QMainWindow):
     # ------------------------------------------------------------- loading
 
     def load_contours(self, paths: list[str]) -> None:
-        """Add every contour in `paths` to what is already loaded.
+        """Add every contour in `paths` to what is already loaded."""
+        self.source_group.Load(paths)
 
-        Additive rather than replacing, because that is the whole point of
-        this window: a bin's worth of objects arrives a session at a time.
-        """
-        if not paths:
-            return
-
-        try:
-            loaded = ReadContours(paths)
-        except (OSError, ValueError) as error:
-            self.source_label.setText(f"Could not load: {error}")
-            return
-
-        for points in loaded.values():
-            self.contours[len(self.contours)] = points
-        self.sources.extend(paths)
-
+    def _OnContoursChanged(self) -> None:
         # Anything already packed described the old set.
         self.layout_panel.Clear()
-        self._UpdateSourceLabel()
         self.update_display()
-
-    def browse_for_contours(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add Contour Files", "", CONTOUR_FILE_FILTER)
-        self.load_contours(list(paths))
-
-    def clear_contours(self) -> None:
-        self.contours = {}
-        self.sources = []
-        self.layout_panel.Clear()
-        self._UpdateSourceLabel()
-        self.update_display()
-
-    def _UpdateSourceLabel(self) -> None:
-        if not self.contours:
-            self.source_label.setText("No contours loaded.")
-            return
-        names = ", ".join(os.path.basename(path) for path in self.sources)
-        self.source_label.setText(f"{len(self.contours)} contours from {len(self.sources)} file(s):\n{names}")
 
     # ------------------------------------------------------------- packing
 
@@ -224,13 +185,18 @@ class LayoutGui(QMainWindow):
 
         # A snapshot, so loading more contours mid-pack cannot change the
         # set underneath the search.
-        self._worker = PackWorker(self.layout_panel, dict(self.contours))
-        self._worker.progressed.connect(self._OnProgress)
-        self._worker.packed.connect(self._OnPacked)
+        contours = dict(self.contours)
+        worker = PackWorker(self.layout_panel, contours, parent=self)
+        worker.progressed.connect(self._OnProgress)
+        # Teardown runs on QThread.finished so even an unhandled exception or
+        # BaseException cannot wedge `_worker`, and the thread has already
+        # exited by the time this slot runs.
+        worker.finished.connect(lambda: self._FinishPack(worker))
+        self._worker = worker
         self.layout_panel.SetBusy(True)
-        self.layout_panel.SetStatus(f"Layout: packing {len(self.contours)} contours...")
+        self.layout_panel.SetStatus(f"Layout: packing {len(contours)} contours...")
         self._SetSourcesEditable(False)
-        self._worker.start()
+        worker.start()
 
     def cancel_pack(self) -> None:
         worker = self._worker
@@ -241,11 +207,16 @@ class LayoutGui(QMainWindow):
     def _OnProgress(self, progress) -> None:
         self.layout_panel.SetStatus(f"Layout: packing... {progress}")
 
-    def _OnPacked(self) -> None:
-        self._worker = None
+    def _FinishPack(self, worker: PackWorker) -> None:
+        if self._worker is worker:
+            self._worker = None
+        worker.deleteLater()
         self.layout_panel.SetBusy(False)
         self._SetSourcesEditable(True)
-        self.layout_panel.RefreshStatus()
+        if worker.error is None:
+            self.layout_panel.RefreshStatus()
+        else:
+            self.layout_panel.SetStatus(f"Layout: failed - {worker.error}")
         self.update_display()
 
     def _SetSourcesEditable(self, editable: bool) -> None:
@@ -287,15 +258,7 @@ class LayoutGui(QMainWindow):
             self.image_label.setText("Load contours, then press Pack.")
             return
 
-        height, width, _ = image.shape
-        q_image = QImage(image.tobytes(), width, height, 3 * width, QImage.Format_RGB888).rgbSwapped()
-        self.image_label.setPixmap(
-            QPixmap.fromImage(q_image).scaled(
-                self.image_label.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
+        self.image_label.setPixmap(BgrToPixmap(image, self.image_label.size()))
 
     # -------------------------------------------------------------- export
 

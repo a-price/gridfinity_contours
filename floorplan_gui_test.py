@@ -183,7 +183,7 @@ def test_loading_two_files_keeps_both(gui, tmp_path):
     # A resumed session can carry non-contiguous part ids (e.g. {1, 2}); adding
     # a new contour must continue past max(id) rather than colliding with len().
     existing = gui.contours[1]
-    gui.contours = {1: gui.contours[0], 2: existing}
+    gui.source_group.contours = {1: gui.contours[0], 2: existing}
     gui.load_contours([_dump(tmp_path, "extra.json", {0: _rectangle(12.0, 8.0)})])
 
     assert set(gui.contours) == {1, 2, 3}
@@ -196,7 +196,7 @@ def test_an_unreadable_contour_file_is_reported_not_raised(gui, tmp_path):
 
     gui.load_contours([str(bad)])
 
-    assert "Could not load" in gui.source_label.text()
+    assert "Could not load" in gui.source_group.status_label.text()
     assert gui.contours == {}
 
 
@@ -215,8 +215,12 @@ def test_loading_more_contours_drops_a_stale_plan(gui, tmp_path):
 
 def test_a_session_reloads_into_a_drawn_floorplan(gui, tmp_path):
     """The flow: plan a library, save it, come back to it later and see
-    what you had without re-running anything.
+    what you had without re-running anything. Parameter widgets must also
+    reflect the loaded session rather than keeping defaults.
     """
+    from PyQt5.QtWidgets import QComboBox, QDoubleSpinBox
+
+    gui.floorplan_panel.parameters = _quick(max_grid=4, pocket_offset=2.0, seed=7, rotation="45")
     _loaded(gui, tmp_path)
     _plan(gui)
     path = str(tmp_path / "s.json")
@@ -231,6 +235,15 @@ def test_a_session_reloads_into_a_drawn_floorplan(gui, tmp_path):
     pixmap = later.image_label.pixmap()
     assert pixmap is not None and not pixmap.isNull()
     assert "Resuming" in later.session_label.text()
+
+    spins = later.findChildren(QDoubleSpinBox)
+    combo = later.findChild(QComboBox)
+    assert spins[0].value() == pytest.approx(2.0)
+    assert spins[1].value() == pytest.approx(4.0)
+    assert combo is not None and combo.currentText() == "45"
+    # Focusing out of an untouched spin box must not overwrite the loaded offset.
+    spins[0].editingFinished.emit()
+    assert later.floorplan_panel.parameters.pocket_offset == pytest.approx(2.0)
 
 
 def test_adding_a_tool_to_a_reloaded_session_reprints_only_what_moved(gui, tmp_path):
@@ -358,7 +371,7 @@ def test_clearing_the_library_drops_the_pins(gui, tmp_path):
     _plan(gui)
     gui.pin_all()
 
-    gui.clear_contours()
+    gui.source_group.Clear()
 
     assert gui.floorplan_panel.pinned == []
     assert gui.pin_list.count() == 0

@@ -23,12 +23,13 @@ cells as 504mm does. See `drawer.DrawerCells`.
 """
 
 import argparse
+import logging
 import os
 import sys
 
 import numpy as np
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtGui import QCloseEvent, QImage, QPixmap
+from PyQt5.QtCore import QObject, Qt, QThread, pyqtSignal
+from PyQt5.QtGui import QCloseEvent, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -44,12 +45,12 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from qt_utils.widgets import CreateGroupBox, FixQtOpenCvPluginPath
 from layout.container import BASE_GAP_MM, GRID_PITCH_MM
 from layout.drawer import ParseDrawer
-from layout.loading import ReadContours
 from layout.session import ReadDrawers, SaveDrawers
+from panels.controls import ContourSourceGroup
 from panels.floorplan_panel import EXPORT_EXTENSIONS, FloorplanPanel
+from qt_utils.widgets import BgrToPixmap, CreateGroupBox, FixQtOpenCvPluginPath
 
 FixQtOpenCvPluginPath()
 
@@ -57,7 +58,6 @@ FixQtOpenCvPluginPath()
 # squeeze the controls it is scrolling.
 PANEL_SCROLLBAR_PX = 24
 
-CONTOUR_FILE_FILTER = "Contours (*.json *.svg);;Contour dumps (*.json);;SVG files (*.svg)"
 DRAWER_FILE_FILTER = "Drawer lists (*.json)"
 SESSION_FILE_FILTER = "Floorplan sessions (*.json)"
 
@@ -74,13 +74,13 @@ class FloorplanWorker(QThread):
     """
 
     progressed = pyqtSignal(object)  # plan.Progress
-    planned = pyqtSignal()
 
-    def __init__(self, panel: FloorplanPanel, contours: dict[int, np.ndarray]) -> None:
-        super().__init__()
+    def __init__(self, panel: FloorplanPanel, contours: dict[int, np.ndarray], parent: QObject | None = None) -> None:
+        super().__init__(parent)
         self._panel = panel
         self._contours = contours
         self._cancelled = False
+        self.error: Exception | None = None
 
     def Cancel(self) -> None:
         """Ask the search to stop at its next report.
@@ -92,8 +92,11 @@ class FloorplanWorker(QThread):
         self._cancelled = True
 
     def run(self) -> None:
-        self._panel.Run(self._contours, report=self.progressed.emit, cancelled=lambda: self._cancelled)
-        self.planned.emit()
+        try:
+            self._panel.Run(self._contours, report=self.progressed.emit, cancelled=lambda: self._cancelled)
+        except Exception as error:
+            logging.exception("FloorplanWorker task failed")
+            self.error = error
 
 
 class FloorplanGui(QMainWindow):
@@ -106,13 +109,15 @@ class FloorplanGui(QMainWindow):
         self.setWindowTitle("Gridfinity Floorplan")
         self.setGeometry(100, 100, 1300, 800)
 
-        self.contours: dict[int, np.ndarray] = {}
-        self.sources: list[str] = []
         self.floorplan_panel = FloorplanPanel()
 
         self._worker: FloorplanWorker | None = None
 
         self.init_ui()
+
+    @property
+    def contours(self) -> dict[int, np.ndarray]:
+        return self.source_group.contours
 
     def init_ui(self) -> None:
         main_widget = QWidget()
@@ -124,7 +129,10 @@ class FloorplanGui(QMainWindow):
         control_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         # Frozen while a search runs: both change what is being searched.
-        self.source_group = self._CreateSourceWidget()
+        self.source_group = ContourSourceGroup(
+            on_load=self._OnContoursLoaded,
+            on_clear=self._OnContoursCleared,
+        )
         self.drawer_group = self._CreateDrawerWidget()
         control_layout.addWidget(self.source_group)
         control_layout.addWidget(self.drawer_group)
@@ -166,24 +174,6 @@ class FloorplanGui(QMainWindow):
         layout.addWidget(self.image_label, stretch=3)
 
         self.update_display()
-
-    def _CreateSourceWidget(self) -> QWidget:
-        widget, layout = CreateGroupBox("Contours")
-
-        add_button = QPushButton("Add Contour Files...")
-        add_button.clicked.connect(self.browse_for_contours)
-        layout.addWidget(add_button)
-
-        clear_button = QPushButton("Clear")
-        clear_button.clicked.connect(self.clear_contours)
-        layout.addWidget(clear_button)
-
-        self.source_label = QLabel()
-        self.source_label.setWordWrap(True)
-        layout.addWidget(self.source_label)
-        self._UpdateSourceLabel()
-
-        return widget
 
     def _CreateDrawerWidget(self) -> QWidget:
         """The drawers, typed in either unit or loaded from a saved list.
@@ -318,53 +308,22 @@ class FloorplanGui(QMainWindow):
     # ------------------------------------------------------------- contours
 
     def load_contours(self, paths: list[str]) -> None:
-        """Add every contour in `paths` to what is already loaded.
+        """Add every contour in `paths` to what is already loaded."""
+        self.source_group.Load(paths)
 
-        Additive, like `layout_gui`, and more so: this window's whole
-        subject is a library assembled from many capture sessions.
-        """
-        if not paths:
-            return
-
-        try:
-            loaded = ReadContours(paths)
-        except (OSError, ValueError) as error:
-            self.source_label.setText(f"Could not load: {error}")
-            return
-
-        next_id = max(self.contours, default=-1) + 1
-        for points in loaded.values():
-            self.contours[next_id] = points
-            next_id += 1
-        self.sources.extend(paths)
-
+    def _OnContoursLoaded(self) -> None:
         # Anything already found described the old library.
         self.floorplan_panel.Clear()
-        self._UpdateSourceLabel()
         self.update_display()
 
-    def browse_for_contours(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add Contour Files", "", CONTOUR_FILE_FILTER)
-        self.load_contours(list(paths))
-
-    def clear_contours(self) -> None:
-        self.contours = {}
-        self.sources = []
+    def _OnContoursCleared(self) -> None:
         self.floorplan_panel.Clear()
         # The pins go too. They name bins made of parts that no longer
         # exist, and holding them would refuse the next search rather than
         # preserve anything.
         self.floorplan_panel.pinned = []
         self.floorplan_panel.resume = None
-        self._UpdateSourceLabel()
         self.update_display()
-
-    def _UpdateSourceLabel(self) -> None:
-        if not self.contours:
-            self.source_label.setText("No contours loaded.")
-            return
-        names = ", ".join(os.path.basename(path) for path in self.sources)
-        self.source_label.setText(f"{len(self.contours)} contours from {len(self.sources)} file(s):\n{names}")
 
     # -------------------------------------------------------------- drawers
 
@@ -519,8 +478,7 @@ class FloorplanGui(QMainWindow):
             self.session_label.setText(f"Could not load: {error}")
             return
 
-        self.contours = dict(contours)
-        self.sources = [path]
+        self.source_group.Replace(contours, [path])
         panel = self.floorplan_panel
         bins = 0 if panel.resume is None else len(panel.resume.bins)
         self.session_label.setText(
@@ -528,7 +486,6 @@ class FloorplanGui(QMainWindow):
             "Add a contour and press Plan to fit it in."
         )
         self._RepopulateDrawers()
-        self._UpdateSourceLabel()
         self.update_display()
 
     def browse_for_session(self) -> None:
@@ -556,13 +513,18 @@ class FloorplanGui(QMainWindow):
 
         # A snapshot, so loading more contours mid-search cannot change the
         # library underneath it.
-        self._worker = FloorplanWorker(self.floorplan_panel, dict(self.contours))
-        self._worker.progressed.connect(self._OnProgress)
-        self._worker.planned.connect(self._OnPlanned)
+        contours = dict(self.contours)
+        worker = FloorplanWorker(self.floorplan_panel, contours, parent=self)
+        worker.progressed.connect(self._OnProgress)
+        # Teardown runs on QThread.finished so even an unhandled exception or
+        # BaseException cannot wedge `_worker`, and the thread has already
+        # exited by the time this slot runs.
+        worker.finished.connect(lambda: self._FinishPlan(worker))
+        self._worker = worker
         self.floorplan_panel.SetBusy(True)
-        self.floorplan_panel.SetStatus(f"Floorplan: grouping {len(self.contours)} objects...")
+        self.floorplan_panel.SetStatus(f"Floorplan: grouping {len(contours)} objects...")
         self._SetInputsEditable(False)
-        self._worker.start()
+        worker.start()
 
     def cancel_plan(self) -> None:
         worker = self._worker
@@ -582,12 +544,18 @@ class FloorplanGui(QMainWindow):
         self.floorplan_panel.SetStatus(f"Floorplan: {progress}")
         self._DrawImage()
 
-    def _OnPlanned(self) -> None:
-        self._worker = None
+    def _FinishPlan(self, worker: FloorplanWorker) -> None:
+        if self._worker is worker:
+            self._worker = None
+        worker.deleteLater()
         self.floorplan_panel.SetBusy(False)
         self._SetInputsEditable(True)
-        self.floorplan_panel.RefreshStatus()
-        self.update_display()
+        self._RefreshPins()
+        self._DrawImage()
+        if worker.error is None:
+            self.floorplan_panel.RefreshStatus()
+        else:
+            self.floorplan_panel.SetStatus(f"Floorplan: failed - {worker.error}")
 
     def _SetInputsEditable(self, editable: bool) -> None:
         self.source_group.setEnabled(editable)
@@ -641,15 +609,7 @@ class FloorplanGui(QMainWindow):
             self.image_label.setText("Add a drawer, then load contours and press Plan.")
             return
 
-        height, width, _ = image.shape
-        q_image = QImage(image.tobytes(), width, height, 3 * width, QImage.Format_RGB888).rgbSwapped()
-        self.image_label.setPixmap(
-            QPixmap.fromImage(q_image).scaled(
-                self.image_label.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
+        self.image_label.setPixmap(BgrToPixmap(image, self.image_label.size()))
 
     # --------------------------------------------------------------- export
 

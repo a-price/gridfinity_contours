@@ -51,7 +51,7 @@ def test_svgs_and_dumps_can_be_mixed(gui, tmp_path):
 def test_clearing_removes_everything(gui, tmp_path):
     gui.load_contours([_dump(tmp_path, "a.json", {0: _rectangle(20.0, 10.0)})])
 
-    gui.clear_contours()
+    gui.source_group.Clear()
 
     assert gui.contours == {}
     assert gui.contour_box.count() == 0
@@ -61,7 +61,7 @@ def test_clearing_removes_everything(gui, tmp_path):
 def test_the_panel_lists_what_is_loaded(gui, tmp_path):
     gui.load_contours([_dump(tmp_path, "spoons.json", {0: _rectangle(20.0, 10.0)})])
 
-    text = gui.source_label.text()
+    text = gui.source_group.status_label.text()
     assert "1 contours" in text
     assert "spoons.json" in text
 
@@ -72,7 +72,7 @@ def test_an_unreadable_file_is_reported_not_raised(gui, tmp_path):
 
     gui.load_contours([str(bad)])
 
-    assert "Could not load" in gui.source_label.text()
+    assert "Could not load" in gui.source_group.status_label.text()
     assert gui.contours == {}
 
 
