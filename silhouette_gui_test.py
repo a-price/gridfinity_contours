@@ -1,6 +1,6 @@
 """Integration tests that exercise the pipeline stages against a real photo.
 
-Uses IMG_SPOON.JPG (checked into the repo): a spoon on a dark cloth next to a
+Uses test_data/IMG_SPOON.JPG (checked into the repo): a spoon on a dark cloth next to a
 ruler card. Click coordinates below were sampled from that image, not guessed.
 """
 
@@ -23,7 +23,7 @@ from capture.morphology import Morphology
 from capture.segmenter import Segmenter
 from silhouette_gui import _MODE_SELECT_CONTOUR, SVGGui
 
-IMAGE_PATH = os.path.join(os.path.dirname(__file__), "IMG_SPOON.JPG")
+IMAGE_PATH = os.path.join(os.path.dirname(__file__), "test_data", "IMG_SPOON.JPG")
 
 # Points on the spoon body (positive) and off it (negative), in original
 # image coordinates. Found via connected-component analysis of the same

@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QLabel
 from capture.segmenter import SegmenterParameters
 from capture.segmenter_stage import SegmenterStage, _KeepClickedComponents
 
-IMAGE_PATH = os.path.join(os.path.dirname(__file__), "..", "IMG_SPOON.JPG")
+IMAGE_PATH = os.path.join(os.path.dirname(__file__), "..", "test_data", "IMG_SPOON.JPG")
 
 SPOON_POINT_A = (3550, 1550)  # bowl
 BACKGROUND_POINT = (900, 2700)  # dark cloth

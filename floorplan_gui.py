@@ -1,6 +1,6 @@
 """The floorplan for a whole library of objects: which bin, which drawer.
 
-    floorplan_gui.py test_data/*.svg --drawers drawers.json
+    floorplan_gui.py test_data/*.svg --drawers examples/drawers.json
 
 The top of the stack, and the first front end that speaks in more than one
 bin. `layout_gui.py` packs the objects you give it into *a* bin; this one

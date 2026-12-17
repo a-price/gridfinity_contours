@@ -8,7 +8,7 @@ PY_FILES := $(shell find . -name '*.py' \
 	-not -path './.venv/*' \
 	-not -path './gridfinity-rebuilt-openscad/*' \
 	-not -path '*/__pycache__/*')
-MD_FILES := $(wildcard *.md) $(wildcard docs/*.md)
+MD_FILES := $(wildcard *.md) $(wildcard docs/*.md) $(wildcard examples/*.md)
 DOT_FILES := $(wildcard docs/*.dot)
 DOT_SVGS := $(DOT_FILES:.dot=.svg)
 

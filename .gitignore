@@ -1,2 +1,6 @@
+# Python and local environment
+__pycache__/
 *.pyc
 *.swp
+.pytest_cache/
+.venv/

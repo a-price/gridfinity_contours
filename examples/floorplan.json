@@ -7,7 +7,8 @@
   "wall_clearance": null,
   "resolution": 0.25,
   "inset": 2.6,
-  "max_grid": 7
+  "max_grid": 7,
+  "rotation": "90"
  },
  "contours": {
   "0": [
@@ -1252,7 +1253,7 @@
  "bins": [
   {
    "grid": [
-    4,
+    5,
     3
    ],
    "inset": 2.6,
@@ -1260,18 +1261,29 @@
     {
      "part": 0,
      "position": [
-      4.412374874087712,
-      3.409422112859511
+      2.311059582971739,
+      2.3951982370324547
      ],
-     "orientation": 2
+     "orientation": 0,
+     "angle": 0.0
     },
     {
      "part": 5,
      "position": [
-      4.104124958029239,
-      90.80022000058658
+      2.349354789256158,
+      90.03808096795998
      ],
-     "orientation": 0
+     "orientation": 0,
+     "angle": 0.0
+    },
+    {
+     "part": 7,
+     "position": [
+      154.09894150421698,
+      1.830585503578184
+     ],
+     "orientation": 1,
+     "angle": 0.0
     }
    ]
   },
@@ -1285,18 +1297,20 @@
     {
      "part": 1,
      "position": [
-      5.544288314124637,
-      4.089834965329147
+      4.589220508868088,
+      2.9103613666096053
      ],
-     "orientation": 2
+     "orientation": 2,
+     "angle": 0.0
     },
     {
      "part": 4,
      "position": [
-      9.18063808746923,
-      61.24351031188863
+      8.070773306554024,
+      60.34963902916524
      ],
-     "orientation": 0
+     "orientation": 0,
+     "angle": 0.0
     }
    ]
   },
@@ -1310,18 +1324,20 @@
     {
      "part": 2,
      "position": [
-      33.891875123604216,
-      53.06472945508017
+      15.707501351833333,
+      51.98500082492828
      ],
-     "orientation": 2
+     "orientation": 2,
+     "angle": 0.0
     },
     {
      "part": 3,
      "position": [
-      11.264225002902027,
-      2.0718190552137883
+      19.352501738071435,
+      1.075
      ],
-     "orientation": 0
+     "orientation": 0,
+     "angle": 0.0
     }
    ]
   },
@@ -1335,29 +1351,55 @@
     {
      "part": 6,
      "position": [
-      17.153713240550776,
-      2.9212339791929405
+      16.104998493194593,
+      1.8800001978874186
      ],
-     "orientation": 0
-    }
-   ]
-  },
-  {
-   "grid": [
-    3,
-    2
-   ],
-   "inset": 2.6,
-   "placements": [
-    {
-     "part": 7,
-     "position": [
-      2.867199985900058,
-      16.245637744573674
-     ],
-     "orientation": 0
+     "orientation": 0,
+     "angle": 0.0
     }
    ]
   }
- ]
+ ],
+ "pinned": [],
+ "assignment": {
+  "outcome": "placed",
+  "slots": [
+   {
+    "bin": 0,
+    "drawer": 0,
+    "cell": [
+     0,
+     7
+    ],
+    "turned": false
+   },
+   {
+    "bin": 1,
+    "drawer": 0,
+    "cell": [
+     0,
+     0
+    ],
+    "turned": true
+   },
+   {
+    "bin": 2,
+    "drawer": 0,
+    "cell": [
+     3,
+     0
+    ],
+    "turned": true
+   },
+   {
+    "bin": 3,
+    "drawer": 0,
+    "cell": [
+     5,
+     0
+    ],
+    "turned": true
+   }
+  ]
+ }
 }
