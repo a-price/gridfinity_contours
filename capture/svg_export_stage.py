@@ -6,7 +6,6 @@ from PyQt5.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QW
 
 from export.contour_io import SaveContours
 from qt_utils.widgets import CreateGroupBox
-from capture.pipeline import Stage
 from export.pdf_writer import WritePdf
 from export.svg_writer import WriteSvg
 
@@ -18,9 +17,9 @@ class SvgExportParameters:
     filename: str = "contours.svg"
 
 
-class SvgExportStage(Stage):
-    """Writes the selected, calibrated contours (e.g. Rectify.contours) out
-    to an SVG file at `parameters.filename` - the format tools like Fusion
+class SvgExportStage:
+    """Writes the selected, calibrated contours (e.g. from RectifyContours)
+    out to an SVG file at `parameters.filename` - the format tools like Fusion
     360 expect for sketch import, which is the whole point of a tool named
     SVGGui. Alone among the stages, this one runs only when the Export
     button is pressed: `silhouette_gui` registers it downstream of

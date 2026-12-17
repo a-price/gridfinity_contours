@@ -4,7 +4,6 @@ from PyQt5.QtWidgets import QCheckBox, QComboBox, QLabel, QWidget
 
 from capture.morphology import Morphology
 from qt_utils.widgets import CreateGroupBox, CreateSlider
-from capture.pipeline import Stage
 
 # The checkbox and combo captions, named here rather than written inline,
 # so anything that has to *find* one of these controls - a test, or the
@@ -15,7 +14,7 @@ LONGITUDINAL_LABEL = "Longitudinal symmetry (front/back)"
 COMBINE_LABEL = "Symmetry Combine:"
 
 
-class MorphologyStage(Stage):
+class MorphologyStage:
     """Qt wiring for Morphology: debounced sliders controlling the closing
     radius and minimum surviving area, checkboxes for optional
     lateral/longitudinal symmetry and how to combine it (AND/OR) with the

@@ -4,12 +4,11 @@ from PyQt5.QtWidgets import QWidget
 
 from capture.contour_extraction import ContourSelection
 from qt_utils.widgets import CreateGroupBox, CreateSlider
-from capture.pipeline import Stage
 
 _EPSILON_SLIDER_SCALE = 1000  # slider is int-only; epsilon_fraction is a small float
 
 
-class ContourSelectionStage(Stage):
+class ContourSelectionStage:
     """Qt wiring for ContourSelection: a debounced slider for the
     simplification threshold. Selection itself is not in this widget at
     all - it happens by clicking directly on the shared image view, which

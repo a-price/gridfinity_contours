@@ -25,12 +25,13 @@ from matplotlib.figure import Figure
 from capture.calibration import (
     ARUCO_MARKER_SIZE_MM,
     ARUCO_SHEET_MARGIN_MM,
+    LETTER_HEIGHT_MM,
+    LETTER_WIDTH_MM,
     DefaultArucoMarkerPositions,
-    PaperCalibration,
 )
 
-PAGE_WIDTH_MM = PaperCalibration.WIDTH_MM
-PAGE_HEIGHT_MM = PaperCalibration.HEIGHT_MM
+PAGE_WIDTH_MM = LETTER_WIDTH_MM
+PAGE_HEIGHT_MM = LETTER_HEIGHT_MM
 MM_PER_INCH = 25.4
 
 # Sourced from calibration.py so this sheet and ArucoParameters' defaults
@@ -47,8 +48,8 @@ DEFAULT_DPI = 150
 
 def MarkerPositions() -> dict[int, tuple[float, float]]:
     """Marker IDs 0-3, one near each corner (top-left origin, y down - the
-    same convention as PaperCalibration/ArucoCalibration), inset far enough
-    from the page edge to survive typical printer margins.
+    same convention as ArucoCalibration), inset far enough from the page
+    edge to survive typical printer margins.
     """
     return DefaultArucoMarkerPositions(MARKER_SIZE_MM, PAGE_WIDTH_MM, PAGE_HEIGHT_MM, MARGIN_MM)
 

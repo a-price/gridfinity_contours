@@ -25,7 +25,7 @@ UNITS = "mm"
 
 
 def SaveContours(path: str, contours: dict[int, np.ndarray]) -> None:
-    """Write real-world millimeter contours (e.g. Rectify.contours) to
+    """Write real-world millimeter contours (e.g. from RectifyContours) to
     `path`.
 
     Coordinates are written at full precision rather than rounded: this is

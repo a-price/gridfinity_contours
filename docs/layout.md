@@ -36,7 +36,7 @@ Two phases, in this order:
 
 Input is the pipeline's existing currency: real-world millimeter polygons,
 `dict[int, np.ndarray]` of `(K, 2)` float arrays, as produced by
-`Rectify.Run` ([rectify.py:27](../capture/rectify.py#L27)). Contours are
+`RectifyContours` ([rectify.py](../capture/rectify.py)). Contours are
 already Douglas-Peucker-simplified and closed implicitly (last point
 joins first). They are *not* required to be convex — concavity is the
 whole point, since a wrench's fork is free space another part can nest

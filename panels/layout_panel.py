@@ -50,7 +50,7 @@ class LayoutPanel:
         progress: Callable[[Progress], None] | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> None:
-        """Pack `contours` (real-world mm, e.g. Rectify.contours).
+        """Pack `contours` (real-world mm, e.g. from RectifyContours).
 
         Touches no widgets, so it is safe to call from a worker thread -
         which is how the window runs it. Progress arrives through the

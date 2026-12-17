@@ -24,20 +24,10 @@ The controls a stage builds its widget from live in `qt_utils.widgets`.
 worker thread, for which "re-run everything downstream as soon as the
 stage returns" is precisely wrong, so a finished signal sequences them
 instead. What they own is a `panels.*Panel`, which deliberately does not
-subclass `Stage`.
+plug into `Pipeline`.
 """
 
 from typing import Callable, Sequence
-
-from PyQt5.QtWidgets import QWidget
-
-
-class Stage:
-    def Run(self, *args, **kwargs):
-        raise NotImplementedError
-
-    def CreateWidget(self, on_change: Callable[[], None]) -> QWidget:
-        raise NotImplementedError
 
 
 class Pipeline:

@@ -234,7 +234,7 @@ def test_the_flow_ends_in_millimetres(qapp):
     """
     window, _ = capture_demo.Record()
 
-    contours = window.rectify.contours
+    contours = window.rectified_contours
     assert contours, "selection should have rectified something"
     points = np.asarray(next(iter(contours.values())), dtype=float).reshape(-1, 2)
     extent = points.max(axis=0) - points.min(axis=0)

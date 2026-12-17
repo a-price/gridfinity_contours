@@ -7,7 +7,6 @@ from PyQt5.QtWidgets import QLabel, QWidget
 
 from qt_utils.click_recorder import ClickRecorder, ClickRecorderParameters
 from qt_utils.widgets import CreateGroupBox, CreateSlider
-from capture.pipeline import Stage
 from capture.segmenter import Segmenter, SegmenterLike
 
 # SAM2's processor typically ranks 3 mask hypotheses per click set (0 =
@@ -34,7 +33,7 @@ def _KeepClickedComponents(mask: np.ndarray, seed_points: list) -> np.ndarray:
     return np.isin(labels, list(seed_labels))
 
 
-class SegmenterStage(Stage):
+class SegmenterStage:
     """Qt wiring for a Segmenter.
 
     What the user configures here is mostly not a control panel but a set

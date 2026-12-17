@@ -131,7 +131,7 @@ def WriteShapesSvg(path: str, shapes: Sequence[Shape], width: float, height: flo
 
 
 def WriteSvg(path: str, contours: dict[int, np.ndarray]) -> None:
-    """Writes `contours` (real-world mm coordinates, e.g. Rectify.contours)
+    """Writes `contours` (real-world mm coordinates, e.g. from RectifyContours)
     to an SVG file: one closed `<polygon>` per contour, PCA-aligned (see
     AlignContoursToPca), on a canvas sized to the largest of them.
     """
